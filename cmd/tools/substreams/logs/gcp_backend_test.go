@@ -6,6 +6,7 @@ import (
 
 	"cloud.google.com/go/logging"
 	"github.com/stretchr/testify/assert"
+	mrpb "google.golang.org/genproto/googleapis/api/monitoredres"
 )
 
 func TestEscapeFilterValue(t *testing.T) {
@@ -62,7 +63,16 @@ func TestBuildFilterEscapesValues(t *testing.T) {
 			StartTime: start,
 			EndTime:   end,
 		})
-		assert.Contains(t, f, `resource.labels.namespace_name="evil\"ns"`)
+		assert.Contains(t, f, `(labels.namespace_name="evil\"ns" OR resource.labels.namespace_name="evil\"ns")`)
+	})
+
+	t.Run("not restricted to k8s containers", func(t *testing.T) {
+		f := BuildFilter(QueryOptions{
+			UserID:    "sfinfra",
+			StartTime: start,
+			EndTime:   end,
+		})
+		assert.NotContains(t, f, "resource.type")
 	})
 
 	t.Run("trace id wins over user id", func(t *testing.T) {
@@ -74,6 +84,28 @@ func TestBuildFilterEscapesValues(t *testing.T) {
 		})
 		assert.Contains(t, f, `SEARCH("abc123")`)
 		assert.NotContains(t, f, "should-be-ignored")
+	})
+}
+
+func TestResourceLabels(t *testing.T) {
+	t.Run("from resource labels", func(t *testing.T) {
+		namespace, cluster, pod := resourceLabels(&logging.Entry{Resource: &mrpb.MonitoredResource{Labels: map[string]string{
+			"namespace_name": "ns", "cluster_name": "cluster", "pod_name": "pod",
+		}}})
+		assert.Equal(t, []string{"ns", "cluster", "pod"}, []string{namespace, cluster, pod})
+	})
+
+	t.Run("falls back to entry labels", func(t *testing.T) {
+		namespace, cluster, pod := resourceLabels(&logging.Entry{
+			Resource: &mrpb.MonitoredResource{Type: "generic_node"},
+			Labels:   map[string]string{"namespace_name": "ns", "cluster_name": "cluster", "pod_name": "pod"},
+		})
+		assert.Equal(t, []string{"ns", "cluster", "pod"}, []string{namespace, cluster, pod})
+	})
+
+	t.Run("no labels", func(t *testing.T) {
+		namespace, cluster, pod := resourceLabels(&logging.Entry{})
+		assert.Equal(t, []string{"", "", ""}, []string{namespace, cluster, pod})
 	})
 }
 
