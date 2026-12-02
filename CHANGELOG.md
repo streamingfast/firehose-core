@@ -49,6 +49,10 @@ If you were at `firehose-core` version `1.0.0` and are bumping to `1.1.0`, you s
 - Merger: `head_block_time_drift` no longer reports a false spike after a restart. On restart the merger reports the last block of the last merged bundle, which can be over an hour old with large bundles, then bundles the backlog of irreversible blocks in one go. Only the first block of that burst had its time read, so on chains where finality advances in steps the drift held near the restart value until the next step: one epoch, about 6.4 minutes, on Ethereum. The same effect overstated the drift by up to one step during normal operation. The merger now reads the time of the newest irreversible block once a burst ends, still at most one small one-block file read every 5 seconds. Its reads always target the newest block rather than the one that triggered them.
 - Merger: a failed read of a block's time for `head_block_time_drift` is now logged at Warn, at most once a minute, and is not retried for the same block.
 
+### Security
+
+- Reader: `reader-node`, `reader-node-stdin` and `reader-node-firehose` no longer log `--reader-node-grpc-secret-key` (`GRPCSecretKey`) in clear text in their startup config line (`running node manager app`, `launching reader-node app …`). The `reader-node-firehose` source `ApiKey` and `ApiToken` are masked the same way. Secrets are masked with `zapx.SecretString`, the same masking as the `setting up secret authenticator` log line. Fields tagged `redact:"secret"` on a config struct are masked through `zapx.ReflectRedacted` (requires `github.com/streamingfast/logging` with streamingfast/logging#14). If you ran a version that logged it, consider rotating the key and purging old logs.
+
 ## v1.21.2
 
 ### Added

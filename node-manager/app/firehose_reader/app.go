@@ -29,6 +29,7 @@ import (
 	"github.com/streamingfast/dstore"
 	"github.com/streamingfast/firehose-core/node-manager/mindreader"
 	"github.com/streamingfast/logging"
+	"github.com/streamingfast/logging/zapx"
 	pbheadinfo "github.com/streamingfast/pbgo/sf/headinfo/v1"
 	"github.com/streamingfast/shutter"
 	"go.uber.org/zap"
@@ -45,12 +46,12 @@ type Config struct {
 	FirehoseConfig      FirehoseConfig
 	// GRPCSecretKey, when non-empty, requires every incoming gRPC call to present
 	// the key as a Bearer token in the "authorization" metadata header.
-	GRPCSecretKey string
+	GRPCSecretKey string `redact:"secret"`
 }
 
 type FirehoseConfig struct {
-	ApiKey        string
-	ApiToken      string
+	ApiKey        string `redact:"secret"`
+	ApiToken      string `redact:"secret"`
 	Endpoint      string
 	PlaintextConn bool
 	InsecureConn  bool
@@ -79,7 +80,7 @@ func New(config Config, testModeComparator *mindreader.TestModeComparator, zlogg
 
 func (a *App) Run() error {
 	a.zlogger.Info("launching reader-node-firehose app (reading from firehose)",
-		zap.Reflect("config", a.config),
+		zapx.ReflectRedacted("config", a.config),
 		zap.Object("test_mode", a.testModeComparator),
 	)
 	appCtx, cancel := context.WithCancelCause(context.Background())
