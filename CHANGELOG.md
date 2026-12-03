@@ -22,6 +22,7 @@ If you were at `firehose-core` version `1.0.0` and are bumping to `1.1.0`, you s
 - Add `fireproto` package providing `FindBlockMessage`, `FindTransactionsField`, `TransactionType`, `WalkNonDeterministicFields` and `ClearNonDeterministicFields` to work with those annotations.
 - Add `apps.RegisterUnmanagedReaderNodeApp` so a chain binary can register its own reader app running the `reader-node-stdin` pipeline under its own name. With `NoStdin: true`, the app does not read standard input and its console reader produces blocks itself, so it does not stop when standard input closes (immediately under systemd).
 - Add `NotRunByDefault` to `launcher.AppDef` to keep an app out of `start` unless it is named.
+- Substreams: add `delete_key` and `delete_keys` store host functions so modules can delete exact store keys without the full-store scan of `delete_prefix` ([substreams#1085](https://github.com/streamingfast/substreams/pull/1085)). Deploy tier1, and any remote squasher, no later than tier2: an older tier1 merging a partial file from a newer tier2 keeps keys it should have deleted.
 
 ### Changed
 
