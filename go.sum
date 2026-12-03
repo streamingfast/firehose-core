@@ -2353,8 +2353,8 @@ github.com/streamingfast/google-cloud-go v0.0.0-20241202194114-f77ff78d4f66/go.m
 github.com/streamingfast/logging v0.0.0-20210811175431-f3b44b61606a/go.mod h1:4GdqELhZOXj4xwc4IaBmzofzdErGynnaSzuzxy0ZIBo=
 github.com/streamingfast/logging v0.0.0-20220304183711-ddba33d79e27/go.mod h1:4GdqELhZOXj4xwc4IaBmzofzdErGynnaSzuzxy0ZIBo=
 github.com/streamingfast/logging v0.0.0-20220304214715-bc750a74b424/go.mod h1:VlduQ80JcGJSargkRU4Sg9Xo63wZD/l8A5NC/Uo1/uU=
-github.com/streamingfast/logging v1.2.3-0.20260810132752-360563ac68a9 h1:jXrqOWJxvkBLbla/If5rH+ErTloez7lXqH4clRM5N60=
-github.com/streamingfast/logging v1.2.3-0.20260810132752-360563ac68a9/go.mod h1:fJ5nP7ZSMB4MQQ6RM7cF+LiSQ43b5cVletcSUNL8z2M=
+github.com/streamingfast/logging v1.2.3-0.20261202181848-2b60449caee0 h1:d7PTxlCShYy/LkGx+o+2vKp2fjgNPdw9vTvyDyDWgf4=
+github.com/streamingfast/logging v1.2.3-0.20261202181848-2b60449caee0/go.mod h1:aQMYrGkbSJzY9QD6j9qqWEN60ZDnC6wZWDHnCjdbcCU=
 github.com/streamingfast/opaque v0.0.0-20210811180740-0c01d37ea308 h1:xlWSfi1BoPfsHtPb0VEHGUcAdBF208LUiFCwfaVPfLA=
 github.com/streamingfast/opaque v0.0.0-20210811180740-0c01d37ea308/go.mod h1:K1p8Bj/wG34KJvYzPUqtzpndffmpkrVY11u2hkyxCWQ=
 github.com/streamingfast/overseer v0.2.1-0.20260917150444-9ebead8ffdef h1:yumLI3jRzwvQRzhEMtE4fe4Kzdx+2EcnIevmnbAwS6o=
