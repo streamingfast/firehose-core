@@ -49,7 +49,7 @@ require (
 	github.com/streamingfast/logging v1.2.3-0.20261202181848-2b60449caee0
 	github.com/streamingfast/payment-gateway v0.0.0-20261120190507-14c5cb44d868
 	github.com/streamingfast/pbgo v0.0.6-0.20261112164158-3dc8cc15e275
-	github.com/streamingfast/protox v0.0.0-20260610151242-cd8a8cf98c45
+	github.com/streamingfast/protox v0.1.0
 	github.com/streamingfast/sf-tracing v0.0.0-20260716142341-6172a527bdd6
 	github.com/streamingfast/shutter v1.5.0
 	github.com/streamingfast/snapshotter v0.0.0-20230316190750-5bcadfde44d0
