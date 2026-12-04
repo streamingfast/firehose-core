@@ -17,11 +17,11 @@ import (
 	"github.com/streamingfast/firehose-core/firehose/client"
 	fcproto "github.com/streamingfast/firehose-core/proto"
 	pbfirehose "github.com/streamingfast/pbgo/sf/firehose/v2"
+	"github.com/streamingfast/protox"
 	"go.uber.org/zap"
 	"go.uber.org/zap/zapcore"
 	"google.golang.org/grpc"
 	"google.golang.org/protobuf/encoding/protojson"
-	"google.golang.org/protobuf/encoding/protowire"
 	"google.golang.org/protobuf/proto"
 	"google.golang.org/protobuf/reflect/protoreflect"
 )
@@ -359,7 +359,13 @@ func unknownFieldsDiffNote(testing, production proto.Message) string {
 		msg  proto.Message
 	}{{"testing", testing}, {"production", production}} {
 		found := map[string]map[protoreflect.FieldNumber]struct{}{}
-		collectUnknownFields(side.msg.ProtoReflect(), found)
+		for msg, number := range protox.WalkUnknownFields(side.msg.ProtoReflect()) {
+			name := string(msg.Descriptor().FullName())
+			if found[name] == nil {
+				found[name] = map[protoreflect.FieldNumber]struct{}{}
+			}
+			found[name][number] = struct{}{}
+		}
 
 		if len(found) == 0 {
 			fmt.Fprintf(&out, "%s: no unknown fields\n", side.name)
@@ -373,44 +379,6 @@ func unknownFieldsDiffNote(testing, production proto.Message) string {
 	}
 
 	return out.String()
-}
-
-func collectUnknownFields(msg protoreflect.Message, found map[string]map[protoreflect.FieldNumber]struct{}) {
-	if !msg.IsValid() {
-		return
-	}
-
-	unknown := msg.GetUnknown()
-	for len(unknown) > 0 {
-		number, _, n := protowire.ConsumeField(unknown)
-		if n < 0 {
-			break
-		}
-		unknown = unknown[n:]
-
-		name := string(msg.Descriptor().FullName())
-		if found[name] == nil {
-			found[name] = map[protoreflect.FieldNumber]struct{}{}
-		}
-		found[name][number] = struct{}{}
-	}
-
-	msg.Range(func(fd protoreflect.FieldDescriptor, v protoreflect.Value) bool {
-		switch {
-		case fd.IsList() && fd.Message() != nil:
-			for i := range v.List().Len() {
-				collectUnknownFields(v.List().Get(i).Message(), found)
-			}
-		case fd.IsMap() && fd.MapValue().Message() != nil:
-			v.Map().Range(func(_ protoreflect.MapKey, mv protoreflect.Value) bool {
-				collectUnknownFields(mv.Message(), found)
-				return true
-			})
-		case fd.Message() != nil && !fd.IsList() && !fd.IsMap():
-			collectUnknownFields(v.Message(), found)
-		}
-		return true
-	})
 }
 
 // generateUnifiedDiff generates a simple unified diff between two strings
