@@ -22,6 +22,7 @@ If you were at `firehose-core` version `1.0.0` and are bumping to `1.1.0`, you s
 - Add `fireproto` package providing `FindBlockMessage`, `FindTransactionsField`, `TransactionType`, `WalkNonDeterministicFields` and `ClearNonDeterministicFields` to work with those annotations.
 - Add `apps.RegisterUnmanagedReaderNodeApp` so a chain binary can register its own reader app running the `reader-node-stdin` pipeline under its own name. With `NoStdin: true`, the app does not read standard input and its console reader produces blocks itself, so it does not stop when standard input closes (immediately under systemd).
 - Add `NotRunByDefault` to `launcher.AppDef` to keep an app out of `start` unless it is named.
+- Substreams: add `delete_key` and `delete_keys` store host functions so modules can delete exact store keys without the full-store scan of `delete_prefix` ([substreams#1085](https://github.com/streamingfast/substreams/pull/1085)). Deploy tier1, and any remote squasher, no later than tier2: an older tier1 merging a partial file from a newer tier2 keeps keys it should have deleted.
 
 ### Changed
 
@@ -48,6 +49,10 @@ If you were at `firehose-core` version `1.0.0` and are bumping to `1.1.0`, you s
 - Reader: `reader-node-stdin` now exports `reader_node_one_block_upload_pending_files`, `reader_node_one_block_upload_oldest_pending_seconds`, `reader_node_invalid_libnum_clamped_count`, `reader_node_line_buffer_size_bytes` and `reader_node_max_read_block_size_bytes`. They were only exported when `reader-node` or `firehose` ran in the same process. Each group is now registered by the code that sets it (the one-block uploader, the block decoding, the line reading), so every reader exports the metrics of what it runs, and none of a feature it doesn't run.
 - Merger: `head_block_time_drift` no longer reports a false spike after a restart. On restart the merger reports the last block of the last merged bundle, which can be over an hour old with large bundles, then bundles the backlog of irreversible blocks in one go. Only the first block of that burst had its time read, so on chains where finality advances in steps the drift held near the restart value until the next step: one epoch, about 6.4 minutes, on Ethereum. The same effect overstated the drift by up to one step during normal operation. The merger now reads the time of the newest irreversible block once a burst ends, still at most one small one-block file read every 5 seconds. Its reads always target the newest block rather than the one that triggered them.
 - Merger: a failed read of a block's time for `head_block_time_drift` is now logged at Warn, at most once a minute, and is not retried for the same block.
+
+### Security
+
+- Reader: `reader-node`, `reader-node-stdin` and `reader-node-firehose` no longer log `--reader-node-grpc-secret-key` (`GRPCSecretKey`) in clear text in their startup config line (`running node manager app`, `launching reader-node app …`). The `reader-node-firehose` source `ApiKey` and `ApiToken` are masked the same way. Secrets are masked with `zapx.SecretString`, the same masking as the `setting up secret authenticator` log line. Fields tagged `redact:"secret"` on a config struct are masked through `zapx.ReflectRedacted` (requires `github.com/streamingfast/logging` with streamingfast/logging#14). If you ran a version that logged it, consider rotating the key and purging old logs.
 
 ## v1.21.2
 
