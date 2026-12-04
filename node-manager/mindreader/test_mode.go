@@ -4,8 +4,10 @@ import (
 	"bytes"
 	"context"
 	"fmt"
+	"maps"
 	"net/url"
 	"os"
+	"slices"
 	"strings"
 	"sync"
 
@@ -19,7 +21,9 @@ import (
 	"go.uber.org/zap/zapcore"
 	"google.golang.org/grpc"
 	"google.golang.org/protobuf/encoding/protojson"
+	"google.golang.org/protobuf/encoding/protowire"
 	"google.golang.org/protobuf/proto"
+	"google.golang.org/protobuf/reflect/protoreflect"
 )
 
 type TestModeConfig struct {
@@ -303,6 +307,16 @@ func (c *TestModeComparator) generateDiff(
 		string(testingJSON),
 	)
 
+	// protojson hides unknown fields, so blocks can differ (proto.Equal compares them)
+	// while both renderings are identical. Never leave that diff empty.
+	if bytes.Equal(testingJSON, productionJSON) {
+		diff = unknownFieldsDiffNote(testingChainBlock, productionChainBlock)
+		c.logger.Warn("blocks differ only in unknown fields, JSON renderings are identical",
+			zap.Uint64("block_num", blockNumber),
+			zap.String("block_id", blockID),
+		)
+	}
+
 	if c.diffOutput == "-" {
 		fmt.Printf("⚠️  Diff found for block %d (%s)\n", blockNumber, blockID)
 		fmt.Println(diff)
@@ -331,6 +345,72 @@ func (c *TestModeComparator) generateDiff(
 	}
 
 	return nil
+}
+
+// unknownFieldsDiffNote describes the unknown fields found in each message when the
+// two only differ by them, as protojson rendering does not show them. Fields are
+// grouped by message full name, the likely cause being a message definition missing
+// them on one side.
+func unknownFieldsDiffNote(testing, production proto.Message) string {
+	var out strings.Builder
+	out.WriteString("Blocks differ only in unknown fields (hidden by the JSON rendering), a Protobuf definition is probably missing these fields on one side\n")
+	for _, side := range []struct {
+		name string
+		msg  proto.Message
+	}{{"testing", testing}, {"production", production}} {
+		found := map[string]map[protoreflect.FieldNumber]struct{}{}
+		collectUnknownFields(side.msg.ProtoReflect(), found)
+
+		if len(found) == 0 {
+			fmt.Fprintf(&out, "%s: no unknown fields\n", side.name)
+			continue
+		}
+
+		for _, msgName := range slices.Sorted(maps.Keys(found)) {
+			numbers := slices.Sorted(maps.Keys(found[msgName]))
+			fmt.Fprintf(&out, "%s: %s has unknown field numbers %v\n", side.name, msgName, numbers)
+		}
+	}
+
+	return out.String()
+}
+
+func collectUnknownFields(msg protoreflect.Message, found map[string]map[protoreflect.FieldNumber]struct{}) {
+	if !msg.IsValid() {
+		return
+	}
+
+	unknown := msg.GetUnknown()
+	for len(unknown) > 0 {
+		number, _, n := protowire.ConsumeField(unknown)
+		if n < 0 {
+			break
+		}
+		unknown = unknown[n:]
+
+		name := string(msg.Descriptor().FullName())
+		if found[name] == nil {
+			found[name] = map[protoreflect.FieldNumber]struct{}{}
+		}
+		found[name][number] = struct{}{}
+	}
+
+	msg.Range(func(fd protoreflect.FieldDescriptor, v protoreflect.Value) bool {
+		switch {
+		case fd.IsList() && fd.Message() != nil:
+			for i := range v.List().Len() {
+				collectUnknownFields(v.List().Get(i).Message(), found)
+			}
+		case fd.IsMap() && fd.MapValue().Message() != nil:
+			v.Map().Range(func(_ protoreflect.MapKey, mv protoreflect.Value) bool {
+				collectUnknownFields(mv.Message(), found)
+				return true
+			})
+		case fd.Message() != nil && !fd.IsList() && !fd.IsMap():
+			collectUnknownFields(v.Message(), found)
+		}
+		return true
+	})
 }
 
 // generateUnifiedDiff generates a simple unified diff between two strings
