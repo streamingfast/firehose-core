@@ -2359,8 +2359,8 @@ github.com/streamingfast/opaque v0.0.0-20210811180740-0c01d37ea308 h1:xlWSfi1BoP
 github.com/streamingfast/opaque v0.0.0-20210811180740-0c01d37ea308/go.mod h1:K1p8Bj/wG34KJvYzPUqtzpndffmpkrVY11u2hkyxCWQ=
 github.com/streamingfast/overseer v0.2.1-0.20260917150444-9ebead8ffdef h1:yumLI3jRzwvQRzhEMtE4fe4Kzdx+2EcnIevmnbAwS6o=
 github.com/streamingfast/overseer v0.2.1-0.20260917150444-9ebead8ffdef/go.mod h1:cq8CvbZ3ioFmGrHokSAJalS0lC+pVXLKhITScItUGXY=
-github.com/streamingfast/payment-gateway v0.0.0-20261120190507-14c5cb44d868 h1:76G567zgBj3VajaicuXu+ipHUxVGrVVsXV1/qe4pIaI=
-github.com/streamingfast/payment-gateway v0.0.0-20261120190507-14c5cb44d868/go.mod h1:09w7rqIrhl+Y8wrbW5Fz1i+B0ggOf/CNbIujVseeEME=
+github.com/streamingfast/payment-gateway v0.0.0-20261204205226-d4f189d4ab47 h1:ZMWah3j9NeFW8Av/gwpUNSpxkpd/hGLc3IAOkVeNPuk=
+github.com/streamingfast/payment-gateway v0.0.0-20261204205226-d4f189d4ab47/go.mod h1:09w7rqIrhl+Y8wrbW5Fz1i+B0ggOf/CNbIujVseeEME=
 github.com/streamingfast/pbgo v0.0.6-0.20261112164158-3dc8cc15e275 h1:IBBx3Dmh9V3sjoOFPBW/WK3xG0QoenamXYzSK1Elr+4=
 github.com/streamingfast/pbgo v0.0.6-0.20261112164158-3dc8cc15e275/go.mod h1:MHb9nR5zyNyvA1Zi2wud+hWpoILpll7vpLUijvh3YV0=
 github.com/streamingfast/protoreflect v0.0.0-20231205191344-4b629d20ce8d h1:33VIARqUqBUKXJcuQoOS1rVSms54tgxhhNCmrLptpLg=

@@ -8,6 +8,18 @@ Operators, you should copy/paste content of this content straight to your projec
 
 If you were at `firehose-core` version `1.0.0` and are bumping to `1.1.0`, you should copy the content between those 2 version to your own repository, replacing placeholder value `fire{chain}` with your chain's own binary.
 
+## v1.22.1
+
+### Changed
+
+- Update the well-known Solana Protobuf definitions to include the `transaction_indexes` account field, so Solana account blocks that carry it decode and compare without it showing up as an unknown field.
+- Bump `github.com/streamingfast/protox` to `v0.1.0`.
+
+### Fixed
+
+- Fix `tgm://` API-key authentication rejecting every key (`KMSES256` header alg) introduced in v1.22.0 by the jwx v3.4 upgrade.
+- Reader test mode: when a block only differs from the production one in unknown Protobuf fields (which the JSON diff hides), the diff now lists the message and unknown field numbers instead of being empty, and a warning is logged.
+
 ## v1.22.0
 
 ### Added
@@ -27,7 +39,6 @@ If you were at `firehose-core` version `1.0.0` and are bumping to `1.1.0`, you s
 
 ### Changed
 
-- Update the well-known Solana Protobuf definitions to include the `transaction_indexes` account field, so Solana account blocks that carry it decode and compare without it showing up as an unknown field.
 - Bumped `github.com/streamingfast/substreams` to `v1.28.0`, see its [release notes](https://github.com/streamingfast/substreams/releases/tag/v1.28.0).
 - Merger: the gRPC health check and `/healthz` now report not serving while the merger cannot make progress: when its last pass found a hole in the merged-blocks files, or its walk of one-block files was cut short by the unlinkable-blocks circuit breaker (a missing one-block file it cannot link past). They report serving again after a pass that finds neither. The merger logs a Warn when it turns unhealthy and an Info when it recovers. It used to report serving at all times, so a merger stuck on a hole looked healthy to monitoring.
 - Firehose and substreams-tier1 hold in memory every final block from the start of the last merged-blocks file, instead of a fixed 200 blocks (or two files worth) below the last finalized block. With no merger running they hold up to `--common-live-hub-max-final-blocks`. When one-block files are missing between the last merged-blocks file and the live blocks, they do not get ready and log the missing range every 30s, so streams never skip from merged blocks to live blocks over a hole.
@@ -43,7 +54,6 @@ If you were at `firehose-core` version `1.0.0` and are bumping to `1.1.0`, you s
 
 ### Fixed
 
-- Reader test mode: when a block only differs from the production one in unknown Protobuf fields (which the JSON diff hides), the diff now lists the message and unknown field numbers instead of being empty, and a warning is logged.
 - Tools: `firecore tools check merged-blocks` with `--validate-blocks` or `-s` no longer reports `🆗 No hole found` when blocks are missing inside the merged-blocks files. Blocks that do not link to the chain were only shown as `🔶 Block #N is not linkable` lines and a `🔶 Range … has issues with forks` line, while the summary looked at missing file names only. The summary now prints `🆘 Unlinkable blocks found!` with how many blocks do not link, from which to which block, and the last linkable block.
 - Tools: `firecore tools check merged-blocks .` (and any local store given as `.`) now finds the files of the current directory. It reported an empty range and `🆗 No hole found`. Bumps `github.com/streamingfast/dstore` for streamingfast/dstore#64.
 - Fix the merger shutting down with `too many consecutive errors: processing object list: max blocks read over bundle` when one-block files are on S3 and it waits on a gap. The "too many unlinkable blocks" cut-off was meant to wait for the next poll, but the S3 store wraps the error, so it was counted as a failed walk.
