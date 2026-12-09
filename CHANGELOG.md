@@ -8,10 +8,23 @@ Operators, you should copy/paste content of this content straight to your projec
 
 If you were at `firehose-core` version `1.0.0` and are bumping to `1.1.0`, you should copy the content between those 2 version to your own repository, replacing placeholder value `fire{chain}` with your chain's own binary.
 
-## Unreleased
+## v1.22.1
+
+### Changed
+
+- Update the well-known Solana Protobuf definitions to include the `transaction_indexes` account field, so Solana account blocks that carry it decode and compare without it showing up as an unknown field.
+- Bump `github.com/streamingfast/protox` to `v0.1.0`.
+
+### Fixed
+
+- Fix `tgm://` API-key authentication rejecting every key (`KMSES256` header alg) introduced in v1.22.0 by the jwx v3.4 upgrade.
+- Reader test mode: when a block only differs from the production one in unknown Protobuf fields (which the JSON diff hides), the diff now lists the message and unknown field numbers instead of being empty, and a warning is logged.
+
+## v1.22.0
 
 ### Added
 
+- Substreams stores: modules can delete exact keys with `state.delete_key` / `state.delete_keys` (WASM host functions `state::delete_key` and `state::delete_keys`, the exact-key counterparts of `delete_prefix`; Rust modules use `substreams-rs` `0.8.1-rc.2`). From bumping `github.com/streamingfast/substreams` to `v1.28.0` (streamingfast/substreams#1085). **Deploy tier1, and any remote squasher, no later than tier2**: an older tier1 or squasher merging a partial store written by a newer tier2 skips the deleted keys and keeps them in the full store. A module that imports either function fails to load on older engines.
 - `tools check merged-blocks --validate-block-count` (default `true`): with `--validate-blocks`, reports each merged-blocks file holding fewer blocks than the bundle size (`🔶 Segment … contained only N blocks`), as before. On chains that skip block numbers (Solana skips slots) nearly every file is short and the line drowns the real findings; `--validate-block-count=false` drops it. Holes, unlinkable blocks and bundle-boundary problems are reported either way. Code calling `check.CheckMergedBlocksWithOptions` directly gets the new `MergedBlocksCheckOptions.ValidateBlockCount` field, false when left unset, so it needs `ValidateBlockCount: true` to keep the line; the deprecated `check.CheckMergedBlocks` sets it.
 - Reader: `bstream_blockstream_subscriptions_closed_full_total` counts relayers (and other block stream subscribers) the reader disconnected because they fell more blocks behind than their subscription channel size (`--reader-node-blocks-chan-capacity`, at least 200). Each one used to show only as a `reach max buffer size for subcription` log line. From bumping `github.com/streamingfast/bstream` to include streamingfast/bstream#93.
 - Block poller: warns `start block is above the chain head block, the poller waits until the chain reaches it` on startup when it starts from its start block (no cursor, or the cursor is ignored) and that block is above the chain's head block. The poller waits for the block to be produced, which looked like a stuck poller. The check needs the chain's block fetcher to implement the optional `blockpoller.HeadBlockNumberFetcher`; fetchers that don't are unaffected.
@@ -26,6 +39,7 @@ If you were at `firehose-core` version `1.0.0` and are bumping to `1.1.0`, you s
 
 ### Changed
 
+- Bumped `github.com/streamingfast/substreams` to `v1.28.0`, see its [release notes](https://github.com/streamingfast/substreams/releases/tag/v1.28.0).
 - Merger: the gRPC health check and `/healthz` now report not serving while the merger cannot make progress: when its last pass found a hole in the merged-blocks files, or its walk of one-block files was cut short by the unlinkable-blocks circuit breaker (a missing one-block file it cannot link past). They report serving again after a pass that finds neither. The merger logs a Warn when it turns unhealthy and an Info when it recovers. It used to report serving at all times, so a merger stuck on a hole looked healthy to monitoring.
 - Firehose and substreams-tier1 hold in memory every final block from the start of the last merged-blocks file, instead of a fixed 200 blocks (or two files worth) below the last finalized block. With no merger running they hold up to `--common-live-hub-max-final-blocks`. When one-block files are missing between the last merged-blocks file and the live blocks, they do not get ready and log the missing range every 30s, so streams never skip from merged blocks to live blocks over a hole.
 - Metrics: `reader_node_firehose_block_write_count` and `ready{app="reader_node_firehose"}` are now exported only by processes running `reader-node-firehose`, and the `reader_test_mode_*` metrics only when `--reader-node-test-mode` is enabled. Before, every process exported them, stuck at 0. Dashboards or alerts that read them from other processes will now see no series instead of 0.

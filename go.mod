@@ -47,13 +47,13 @@ require (
 	github.com/streamingfast/dtracing v0.0.0-20260303163312-862cb0fb60c9
 	github.com/streamingfast/firehose-networks v0.3.1
 	github.com/streamingfast/logging v1.2.3-0.20261202181848-2b60449caee0
-	github.com/streamingfast/payment-gateway v0.0.0-20261120190507-14c5cb44d868
+	github.com/streamingfast/payment-gateway v0.0.0-20261204205226-d4f189d4ab47
 	github.com/streamingfast/pbgo v0.0.6-0.20261112164158-3dc8cc15e275
-	github.com/streamingfast/protox v0.0.0-20260610151242-cd8a8cf98c45
+	github.com/streamingfast/protox v0.1.0
 	github.com/streamingfast/sf-tracing v0.0.0-20260716142341-6172a527bdd6
 	github.com/streamingfast/shutter v1.5.0
 	github.com/streamingfast/snapshotter v0.0.0-20230316190750-5bcadfde44d0
-	github.com/streamingfast/substreams v1.27.1-0.20261203142727-b2209d9c465f
+	github.com/streamingfast/substreams v1.28.0
 	github.com/stretchr/testify v1.12.1
 	github.com/test-go/testify v1.1.4
 	github.com/testcontainers/testcontainers-go v0.45.0
