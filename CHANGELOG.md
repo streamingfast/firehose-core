@@ -8,6 +8,12 @@ Operators, you should copy/paste content of this content straight to your projec
 
 If you were at `firehose-core` version `1.0.0` and are bumping to `1.1.0`, you should copy the content between those 2 version to your own repository, replacing placeholder value `fire{chain}` with your chain's own binary.
 
+## Unreleased
+
+### Changed
+
+- Refresh the embedded `sf.ethereum.type.v2` well-known proto from `streamingfast/firehose-ethereum` (BSR commit `42bd1d85`). Tools like `firecore tools print` and `compare-blocks` now decode the Morph fields (`MorphTrxInput`, `MorphL1MessageTrxInput`, `MorphTrxOutput`, `BlockHeader.morph_next_l1_msg_index`, `TRX_TYPE_MORPH`, `TRX_TYPE_MORPH_L1_MESSAGE`) instead of showing them as unknown fields.
+
 ## v1.22.1
 
 ### Changed
@@ -54,6 +60,7 @@ If you were at `firehose-core` version `1.0.0` and are bumping to `1.1.0`, you s
 
 ### Fixed
 
+- Fix `go run ./generator` (`proto/generator`) ignoring its `<buf-revision>` argument: the BSR request sent it as `label`, which the API ignores, so every run used the module's `main` label. It is now sent as `ref`.
 - Tools: `firecore tools check merged-blocks` with `--validate-blocks` or `-s` no longer reports `🆗 No hole found` when blocks are missing inside the merged-blocks files. Blocks that do not link to the chain were only shown as `🔶 Block #N is not linkable` lines and a `🔶 Range … has issues with forks` line, while the summary looked at missing file names only. The summary now prints `🆘 Unlinkable blocks found!` with how many blocks do not link, from which to which block, and the last linkable block.
 - Tools: `firecore tools check merged-blocks .` (and any local store given as `.`) now finds the files of the current directory. It reported an empty range and `🆗 No hole found`. Bumps `github.com/streamingfast/dstore` for streamingfast/dstore#64.
 - Fix the merger shutting down with `too many consecutive errors: processing object list: max blocks read over bundle` when one-block files are on S3 and it waits on a gap. The "too many unlinkable blocks" cut-off was meant to wait for the next poll, but the S3 store wraps the error, so it was counted as a failed walk.
