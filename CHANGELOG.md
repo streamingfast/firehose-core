@@ -14,6 +14,10 @@ If you were at `firehose-core` version `1.0.0` and are bumping to `1.1.0`, you s
 
 - Refresh the embedded `sf.ethereum.type.v2` well-known proto from `streamingfast/firehose-ethereum` (BSR commit `42bd1d85`). Tools like `firecore tools print` and `compare-blocks` now decode the Morph fields (`MorphTrxInput`, `MorphL1MessageTrxInput`, `MorphTrxOutput`, `BlockHeader.morph_next_l1_msg_index`, `TRX_TYPE_MORPH`, `TRX_TYPE_MORPH_L1_MESSAGE`) instead of showing them as unknown fields.
 
+### Fixed
+
+- Fix a race in the block hub (relayer, firehose, substreams tier1) where streams joining at the same time could overwrite each other's subscription. A stream that lost its subscription got the blocks the hub already held and then no live blocks and no error, so it stayed connected and silent until restarted (bump `github.com/streamingfast/bstream`, streamingfast/bstream#97).
+
 ## v1.22.1
 
 ### Changed
