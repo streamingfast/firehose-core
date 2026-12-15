@@ -10,9 +10,18 @@ If you were at `firehose-core` version `1.0.0` and are bumping to `1.1.0`, you s
 
 ## Unreleased
 
+### Added
+
+- `tools check merged-blocks --validate-payloads` (implies `--validate-blocks`): also decodes every block payload against its protobuf type and reports the files holding payloads that do not decode (truncated, or not of the type they claim), with how many blocks and the first one. Its type comes from the chain binary or from the well-known types embedded in firehose-core, so it works from `firecore` too; blocks of a type it cannot resolve are counted once in the summary as not checked, without marking their files broken. Decoding uses [hyperpb](https://github.com/bufbuild/hyperpb-go) on amd64 and arm64, 1.5x to 2.5x faster than generated code on Ethereum blocks, and falls back to the protobuf runtime on other platforms or for a type hyperpb cannot compile. The help of the command now describes its three levels: file names only (fast, the default), `--validate-blocks` (slow) and `--validate-payloads` (slower).
+- `tools check merged-blocks --parallel N` (default `8`): with `--validate-blocks` or `--validate-payloads`, reads up to N merged-blocks files at the same time. Downloading, decoding and the bundle-boundary checks run concurrently; linking the blocks into the chain and printing still happen in file order on a single goroutine, so the output is the same as reading one file at a time (`--parallel 1`). Only what linking needs is kept of each block, so a higher value mostly adds load on the store. A full-chain `--validate-blocks` run over a remote store was limited by reading one file at a time.
+
 ### Changed
 
 - Refresh the embedded `sf.ethereum.type.v2` well-known proto from `streamingfast/firehose-ethereum` (BSR commit `42bd1d85`). Tools like `firecore tools print` and `compare-blocks` now decode the Morph fields (`MorphTrxInput`, `MorphL1MessageTrxInput`, `MorphTrxOutput`, `BlockHeader.morph_next_l1_msg_index`, `TRX_TYPE_MORPH`, `TRX_TYPE_MORPH_L1_MESSAGE`) instead of showing them as unknown fields.
+
+### Removed
+
+- `tools check merged-blocks --print-stats` (`-s`) and `--print-full` (`-f`). Use `tools print merged-blocks` to print blocks; `--validate-blocks` reads and validates every file as `--print-stats` did and `--validate-payloads` decodes every payload as `--print-full` did, both without printing each block. In the `check` package, `PrintDetails` and its constants, `MergedBlocksCheckOptions.PrintDetails` and the deprecated `CheckMergedBlocks` are removed; use `CheckMergedBlocksWithOptions`.
 
 ### Fixed
 

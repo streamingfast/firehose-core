@@ -3,6 +3,7 @@ module github.com/streamingfast/firehose-core
 go 1.27.0
 
 require (
+	buf.build/go/hyperpb v0.1.3
 	cloud.google.com/go/logging v1.21.1
 	cloud.google.com/go/storage v1.70.0
 	connectrpc.com/connect v1.21.1
@@ -270,6 +271,7 @@ require (
 	github.com/tidwall/gjson v1.20.1 // indirect
 	github.com/tidwall/match v1.1.1 // indirect
 	github.com/tidwall/pretty v1.2.2 // indirect
+	github.com/timandy/routine v1.1.5 // indirect
 	github.com/tklauser/go-sysconf v0.4.0 // indirect
 	github.com/tklauser/numcpus v0.12.0 // indirect
 	github.com/valyala/fastjson v1.6.10 // indirect
