@@ -30,6 +30,7 @@ import (
 	"github.com/streamingfast/firehose-core/node-manager/metrics"
 	"github.com/streamingfast/firehose-core/node-manager/mindreader"
 	"github.com/streamingfast/firehose-core/node-manager/operator"
+	"github.com/streamingfast/logging/zapx"
 	"github.com/streamingfast/shutter"
 	"go.uber.org/zap"
 	"google.golang.org/grpc"
@@ -46,7 +47,7 @@ type Config struct {
 	// the key as a Bearer token in the "authorization" metadata header.
 	// The value supports ${ENV_VAR} interpolation (resolved before this struct is
 	// populated by the caller).
-	GRPCSecretKey string
+	GRPCSecretKey string `redact:"secret"`
 }
 
 type Modules struct {
@@ -79,7 +80,7 @@ func New(config *Config, modules *Modules, testModeComparator *mindreader.TestMo
 func (a *App) Run() error {
 	hasMindreader := a.modules.MindreaderPlugin != nil
 	a.zlogger.Info("running node manager app",
-		zap.Reflect("config", a.config),
+		zapx.ReflectRedacted("config", a.config),
 		zap.Bool("mindreader", hasMindreader),
 		zap.Object("test_mode", a.testModeComparator),
 	)

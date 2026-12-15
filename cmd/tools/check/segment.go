@@ -129,6 +129,7 @@ func readBlockSegment(
 	baseNum uint64,
 	fileBlockSize uint64,
 	blockRange types.BlockRange,
+	validateBlockCount bool,
 	payloads *payloadTypes,
 ) *segmentContent {
 	content := &segmentContent{lowestBlockSeen: firecore.MaxUint64}
@@ -198,7 +199,7 @@ func readBlockSegment(
 		}
 
 		if errors.Is(err, io.EOF) {
-			if seenBlockCount < expectedBlockCount(segment, fileBlockSize) {
+			if validateBlockCount && seenBlockCount < expectedBlockCount(segment, fileBlockSize) {
 				content.trailer = append(content.trailer, fmt.Sprintf("🔶 Segment %s contained only %d blocks (< %d), this can happen on some chains\n", segment, seenBlockCount, fileBlockSize))
 			}
 

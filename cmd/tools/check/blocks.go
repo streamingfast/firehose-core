@@ -24,6 +24,11 @@ type MergedBlocksCheckOptions struct {
 	// block ordering and chain linkability. Block payloads are not decoded.
 	ValidateBlocks bool
 
+	// ValidateBlockCount reports each file holding fewer blocks than the bundle size. Turn it
+	// off on chains that skip block numbers (Solana skips slots), where most files are short
+	// and the line drowns the real findings. Holes are reported either way.
+	ValidateBlockCount bool
+
 	// ValidatePayloads also decodes every block payload against its protobuf type, which
 	// catches payloads that are truncated or not of the type they claim. Implies ValidateBlocks.
 	ValidatePayloads bool
@@ -111,7 +116,7 @@ func CheckMergedBlocksWithOptions[B firecore.Block](ctx context.Context, chain *
 	// read downloads and checks one file, touching nothing shared, so files can be read concurrently
 	read := func(ctx context.Context, item *checkItem) (*checkItem, error) {
 		if readAllBlocks {
-			item.content = readBlockSegment(ctx, blocksStore, item.segment, item.baseNum, fileBlockSize, blockRange, payloads)
+			item.content = readBlockSegment(ctx, blocksStore, item.segment, item.baseNum, fileBlockSize, blockRange, options.ValidateBlockCount, payloads)
 		}
 		return item, nil
 	}

@@ -74,6 +74,7 @@ func NewCheckCommand[B firecore.Block](chain *firecore.Chain[B], rootLog *zap.Lo
 	toolsCheckMergedBlocksCmd.Flags().BoolP("validate-blocks", "b", false, "Slow: download and read every merged-blocks file and validate its content: block numbers within the bundle boundaries claimed by the file name, block ordering and chain linkability. Block payloads are not decoded. Without it only the file names are listed (fast), which finds holes but not corrupted bundles")
 	toolsCheckMergedBlocksCmd.Flags().Bool("validate-payloads", false, "Slower: everything --validate-blocks does (implied) plus decoding every block payload against its protobuf type, to catch payloads that are truncated or not of the type they claim. CPU heavy, raise --parallel to use more cores")
 	toolsCheckMergedBlocksCmd.Flags().Int("parallel", 8, "Number of merged-blocks files read at the same time with --validate-blocks or --validate-payloads. Results are still linked and printed in file order, so the output is the same as with 1; more adds load on the store and, with --validate-payloads, uses more cores")
+	toolsCheckMergedBlocksCmd.Flags().Bool("validate-block-count", true, "With --validate-blocks or --validate-payloads, report each file holding fewer blocks than the bundle size ('Segment ... contained only N blocks'). Set to false on chains that skip block numbers (Solana skips slots), where most files are short. Holes are reported either way")
 
 	toolsCheckForksCmd.Flags().Uint64("min-depth", 1, "Only show forks that are at least this deep")
 	toolsCheckForksCmd.Flags().Uint64("after-block", 0, "Only show forks that happened after this block number, if value is not 0")
@@ -107,9 +108,10 @@ func createToolsCheckMergedBlocksE[B firecore.Block](chain *firecore.Chain[B], r
 		}
 
 		return CheckMergedBlocksWithOptions(cmd.Context(), chain, rootLog, storeURL, fileBlockSize, blockRange, MergedBlocksCheckOptions{
-			ValidateBlocks:   sflags.MustGetBool(cmd, "validate-blocks"),
-			ValidatePayloads: sflags.MustGetBool(cmd, "validate-payloads"),
-			Parallel:         sflags.MustGetInt(cmd, "parallel"),
+			ValidateBlocks:     sflags.MustGetBool(cmd, "validate-blocks"),
+			ValidateBlockCount: sflags.MustGetBool(cmd, "validate-block-count"),
+			ValidatePayloads:   sflags.MustGetBool(cmd, "validate-payloads"),
+			Parallel:           sflags.MustGetInt(cmd, "parallel"),
 		})
 	}
 }

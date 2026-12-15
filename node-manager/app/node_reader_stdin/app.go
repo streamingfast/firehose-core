@@ -31,6 +31,7 @@ import (
 	"github.com/streamingfast/firehose-core/node-manager/metrics"
 	"github.com/streamingfast/firehose-core/node-manager/mindreader"
 	"github.com/streamingfast/logging"
+	"github.com/streamingfast/logging/zapx"
 	pbheadinfo "github.com/streamingfast/pbgo/sf/headinfo/v1"
 	"github.com/streamingfast/shutter"
 	"go.uber.org/zap"
@@ -57,7 +58,7 @@ type Config struct {
 	// the key as a Bearer token in the "authorization" metadata header.
 	// The value supports ${ENV_VAR} interpolation (resolved before this struct is
 	// populated by the caller).
-	GRPCSecretKey string
+	GRPCSecretKey string `redact:"secret"`
 
 	// NoStdin, when true, does not read standard input at all. Blocks then come only
 	// from the chain's console reader, which produces them itself (for example by
@@ -101,7 +102,7 @@ func (a *App) Run() error {
 	}
 
 	a.zlogger.Info("launching reader-node app ("+source+")",
-		zap.Reflect("config", a.Config),
+		zapx.ReflectRedacted("config", a.Config),
 		zap.Object("test_mode", a.testModeComparator),
 	)
 

@@ -182,7 +182,7 @@ func fetchFileDescriptorSet(host, owner, moduleName, revision, authToken string)
 	type reqName struct {
 		Owner  string `json:"owner"`
 		Module string `json:"module"`
-		Label  string `json:"label"`
+		Ref    string `json:"ref"`
 	}
 	type reqResourceRef struct {
 		Name reqName `json:"name"`
@@ -193,7 +193,7 @@ func fetchFileDescriptorSet(host, owner, moduleName, revision, authToken string)
 	}
 
 	reqBody, err := json.Marshal(connectReq{
-		ResourceRef:           reqResourceRef{Name: reqName{Owner: owner, Module: moduleName, Label: revision}},
+		ResourceRef:           reqResourceRef{Name: reqName{Owner: owner, Module: moduleName, Ref: revision}},
 		IncludeSourceCodeInfo: true,
 	})
 	cli.NoError(err, "Failed to marshal Connect request for %s/%s", owner, moduleName)
