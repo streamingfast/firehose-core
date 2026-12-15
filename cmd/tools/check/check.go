@@ -47,7 +47,20 @@ func NewCheckCommand[B firecore.Block](chain *firecore.Chain[B], rootLog *zap.Lo
 			//       that would be much more seamless!
 			Use:   "merged-blocks <store-url>",
 			Short: "Checks for any holes in merged blocks as well as ensuring merged blocks integrity",
-			Args:  cobra.ExactArgs(1),
+			Long: cli.Dedent(`
+				Checks for any holes in merged blocks as well as ensuring merged blocks integrity.
+
+				The check runs at one of three levels, each one doing everything the previous one does:
+
+				- Fast (default): lists the file names only and finds missing files. No file is downloaded.
+				- Slow (--validate-blocks): downloads and reads every file. Checks that its blocks are
+				  within the bundle boundaries of the file name, in order and that they link into a
+				  single chain. Block payloads are not decoded.
+				- Slower (--validate-payloads): also decodes every block payload against its protobuf
+				  type, which catches payloads that are truncated or not of the type they claim. It is
+				  CPU heavy, --parallel spreads it over several files.
+			`),
+			Args: cobra.ExactArgs(1),
 		}
 	)
 
@@ -58,8 +71,9 @@ func NewCheckCommand[B firecore.Block](chain *firecore.Chain[B], rootLog *zap.Lo
 
 	toolsCheckCmd.PersistentFlags().StringP("range", "r", "", "Block range to use for the check")
 
-	toolsCheckMergedBlocksCmd.Flags().BoolP("validate-blocks", "b", false, "Read every merged-blocks file and validate its content: block numbers within the bundle boundaries claimed by the file name, block ordering and chain linkability. Without it only the file names are listed, which finds holes but not corrupted bundles")
-	toolsCheckMergedBlocksCmd.Flags().Int("parallel", 8, "Number of merged-blocks files read at the same time with --validate-blocks. Results are still linked and printed in file order, so the output is the same as with 1; more only adds load on the store")
+	toolsCheckMergedBlocksCmd.Flags().BoolP("validate-blocks", "b", false, "Slow: download and read every merged-blocks file and validate its content: block numbers within the bundle boundaries claimed by the file name, block ordering and chain linkability. Block payloads are not decoded. Without it only the file names are listed (fast), which finds holes but not corrupted bundles")
+	toolsCheckMergedBlocksCmd.Flags().Bool("validate-payloads", false, "Slower: everything --validate-blocks does (implied) plus decoding every block payload against its protobuf type, to catch payloads that are truncated or not of the type they claim. CPU heavy, raise --parallel to use more cores")
+	toolsCheckMergedBlocksCmd.Flags().Int("parallel", 8, "Number of merged-blocks files read at the same time with --validate-blocks or --validate-payloads. Results are still linked and printed in file order, so the output is the same as with 1; more adds load on the store and, with --validate-payloads, uses more cores")
 
 	toolsCheckForksCmd.Flags().Uint64("min-depth", 1, "Only show forks that are at least this deep")
 	toolsCheckForksCmd.Flags().Uint64("after-block", 0, "Only show forks that happened after this block number, if value is not 0")
@@ -67,12 +81,11 @@ func NewCheckCommand[B firecore.Block](chain *firecore.Chain[B], rootLog *zap.Lo
 	toolsCheckMergedBlocksCmd.RunE = createToolsCheckMergedBlocksE(chain, rootLog)
 	toolsCheckMergedBlocksCmd.Example = firecore.ExamplePrefixed(chain, "tools check merged-blocks", `
 		"./sf-data/storage/merged-blocks"
-		"gs://<project>/<bucket>/<path>" -s
-		"s3://<project>/<bucket>/<path>" -f
 		"az://<project>/<bucket>/<path>" -r ":1_000_000"
 		"az://<project>/<bucket>/<path>" -r "100_000:1_000_000"
 		"az://<project>/<bucket>/<path>" -r "100_000:1_000_000" -b
 		"s3://<project>/<bucket>/<path>" -b --parallel 32
+		"gs://<project>/<bucket>/<path>" -r "100_000:101_000" --validate-payloads
 	`)
 
 	toolsCheckForksCmd.RunE = toolsCheckForksE
@@ -94,8 +107,9 @@ func createToolsCheckMergedBlocksE[B firecore.Block](chain *firecore.Chain[B], r
 		}
 
 		return CheckMergedBlocksWithOptions(cmd.Context(), chain, rootLog, storeURL, fileBlockSize, blockRange, MergedBlocksCheckOptions{
-			ValidateBlocks: sflags.MustGetBool(cmd, "validate-blocks"),
-			Parallel:       sflags.MustGetInt(cmd, "parallel"),
+			ValidateBlocks:   sflags.MustGetBool(cmd, "validate-blocks"),
+			ValidatePayloads: sflags.MustGetBool(cmd, "validate-payloads"),
+			Parallel:         sflags.MustGetInt(cmd, "parallel"),
 		})
 	}
 }

@@ -120,7 +120,8 @@ func (c *segmentContent) apply(tfdb *trackedForkDB) (lowestBlockSeen, highestBlo
 }
 
 // readBlockSegment reads one merged-blocks file and checks it against the bundle its name
-// claims. It doesn't link blocks (see segmentContent.apply) so it is safe to run concurrently.
+// claims and, when payloads is set, that every block payload decodes. It doesn't link
+// blocks (see segmentContent.apply) so it is safe to run concurrently.
 func readBlockSegment(
 	ctx context.Context,
 	store dstore.Store,
@@ -128,6 +129,7 @@ func readBlockSegment(
 	baseNum uint64,
 	fileBlockSize uint64,
 	blockRange types.BlockRange,
+	payloads *payloadTypes,
 ) *segmentContent {
 	content := &segmentContent{lowestBlockSeen: firecore.MaxUint64}
 
@@ -147,9 +149,19 @@ func readBlockSegment(
 	}
 
 	validator := newSegmentBoundaryValidator(segment, baseNum, fileBlockSize)
-	// the boundary summary comes last, after the end-of-file messages
+
+	var payloadChecker *payloadChecker
+	if payloads != nil {
+		payloadChecker = newPayloadChecker(payloads)
+	}
+
+	// the summaries come last, after the end-of-file messages
 	defer func() {
 		content.trailer = append(content.trailer, validator.summary()...)
+		if payloadChecker != nil {
+			content.trailer = append(content.trailer, payloadChecker.finish(segment)...)
+			content.broken = content.broken || payloadChecker.broken()
+		}
 	}()
 
 	seenBlockCount := 0
@@ -174,6 +186,10 @@ func readBlockSegment(
 			}
 			if block.Number > content.highestBlockSeen {
 				content.highestBlockSeen = block.Number
+			}
+
+			if payloadChecker != nil {
+				payloadChecker.check(block.Number, block.Payload.GetTypeUrl(), block.Payload.GetValue())
 			}
 
 			content.blocks = append(content.blocks, linkOnly(block))

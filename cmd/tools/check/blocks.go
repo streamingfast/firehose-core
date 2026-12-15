@@ -21,8 +21,12 @@ var numberRegex = regexp.MustCompile(`(\d{10})`)
 // the files is opt-in: a full-chain run would otherwise download the whole dataset.
 type MergedBlocksCheckOptions struct {
 	// ValidateBlocks reads every file and validates its content: bundle boundaries,
-	// block ordering and chain linkability.
+	// block ordering and chain linkability. Block payloads are not decoded.
 	ValidateBlocks bool
+
+	// ValidatePayloads also decodes every block payload against its protobuf type, which
+	// catches payloads that are truncated or not of the type they claim. Implies ValidateBlocks.
+	ValidatePayloads bool
 
 	// Parallel is how many merged-blocks files are read at the same time when their content
 	// is read. Each file is downloaded, decoded and checked against its bundle boundaries
@@ -33,14 +37,22 @@ type MergedBlocksCheckOptions struct {
 }
 
 func CheckMergedBlocksWithOptions[B firecore.Block](ctx context.Context, chain *firecore.Chain[B], logger *zap.Logger, storeURL string, fileBlockSize uint64, blockRange types.BlockRange, options MergedBlocksCheckOptions) error {
-	readAllBlocks := options.ValidateBlocks
+	readAllBlocks := options.ValidateBlocks || options.ValidatePayloads
 	parallel := max(options.Parallel, 1)
 
+	var payloads *payloadTypes
+	if options.ValidatePayloads {
+		payloads = newPayloadTypes(logger)
+	}
+
 	fmt.Printf("Checking block holes on %s\n", storeURL)
-	if readAllBlocks {
-		fmt.Println("Content validation requested: all block files will be read, their blocks checked against the bundle boundaries of their file name and for continuity. This may take a while...")
-	} else {
-		fmt.Println("Only the file names are listed: a file holding blocks outside of its own bundle boundaries would not be seen. Pass --validate-blocks to read and validate the content of every file.")
+	switch {
+	case options.ValidatePayloads:
+		fmt.Println("Payload validation requested: all block files will be read, their blocks checked against the bundle boundaries of their file name and for continuity, and every block payload decoded. This is slower...")
+	case readAllBlocks:
+		fmt.Println("Content validation requested: all block files will be read, their blocks checked against the bundle boundaries of their file name and for continuity, block payloads are not decoded. This is slow...")
+	default:
+		fmt.Println("Only the file names are listed: a file holding blocks outside of its own bundle boundaries would not be seen. Pass --validate-blocks to read and validate the content of every file, --validate-payloads to also decode every block payload.")
 	}
 
 	var expected uint64
@@ -99,7 +111,7 @@ func CheckMergedBlocksWithOptions[B firecore.Block](ctx context.Context, chain *
 	// read downloads and checks one file, touching nothing shared, so files can be read concurrently
 	read := func(ctx context.Context, item *checkItem) (*checkItem, error) {
 		if readAllBlocks {
-			item.content = readBlockSegment(ctx, blocksStore, item.segment, item.baseNum, fileBlockSize, blockRange)
+			item.content = readBlockSegment(ctx, blocksStore, item.segment, item.baseNum, fileBlockSize, blockRange, payloads)
 		}
 		return item, nil
 	}
@@ -199,14 +211,31 @@ func CheckMergedBlocksWithOptions[B firecore.Block](ctx context.Context, chain *
 		fmt.Printf("> 🆗 No hole found\n")
 	}
 
+	var uncheckedPayloads []string
+	if payloads != nil {
+		uncheckedPayloads = payloads.uncheckedSummary()
+	}
+
 	switch {
+	case len(brokenSegments) > 0 && options.ValidatePayloads:
+		fmt.Printf("> 🆘 %d merged-blocks file(s) are unreadable, hold blocks beyond their own bundle boundaries or hold block payloads that do not decode: %s\n", len(brokenSegments), formatBrokenSegments(brokenSegments))
+		fmt.Println(">    See the ❌ lines above for which is which. Any Firehose or Substreams request covering them fails. You can try `tools fix-bloated-merged-blocks` on files holding blocks beyond their bundle boundaries.")
 	case len(brokenSegments) > 0:
 		fmt.Printf("> 🆘 %d merged-blocks file(s) are either unreadable or hold blocks beyond their own bundle boundaries: %s\n", len(brokenSegments), formatBrokenSegments(brokenSegments))
 		fmt.Println(">    See the ❌ lines above for which is which. Any Firehose or Substreams request covering them fails. You can try `tools fix-bloated-merged-blocks` on the latter.")
+	case options.ValidatePayloads && len(uncheckedPayloads) > 0:
+		fmt.Printf("> 🆗 All files readable, no block beyond its bundle boundaries, all checked block payloads decode\n")
+	case options.ValidatePayloads:
+		fmt.Printf("> 🆗 All files readable, no block beyond its bundle boundaries, all block payloads decode\n")
 	case readAllBlocks:
-		fmt.Printf("> 🆗 All files readable, no block beyond its bundle boundaries\n")
+		fmt.Printf("> 🆗 All files readable, no block beyond its bundle boundaries (block payloads not decoded, run again with --validate-payloads to check them)\n")
 	default:
-		fmt.Printf("> 🔶 File content not validated, run again with --validate-blocks to catch corrupted bundles\n")
+		fmt.Printf("> 🔶 File content not validated, run again with --validate-blocks to catch corrupted bundles, or --validate-payloads to also decode every block payload\n")
+	}
+
+	// a type the tool cannot decode says nothing about the files, it is reported apart
+	for _, line := range uncheckedPayloads {
+		fmt.Print(line)
 	}
 
 	return nil
