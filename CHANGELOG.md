@@ -23,6 +23,7 @@ If you were at `firehose-core` version `1.0.0` and are bumping to `1.1.0`, you s
 - Add `firecore_block_parse_duration_seconds` histogram, wall clock seconds spent by the console reader parsing and building each block.
 - Add `firecore_block_read_total` counter, incremented for every block read by the console reader.
 - The periodic `console reader stats` log line now includes a rate per element and quantity kind (`transaction_rate`, `call_rate`, `log_rate`, `gas_rate`, ...) when the block type has a known plan.
+- Reader support for Firehose protocol 4.0: `FIRE INIT 4.0 <ProtocolInit as ProtoJSON>` (`features` parsed strictly, `info` leniently), blocks sent as `pbbstream.Block` envelopes either as `FIRE BLOCK <envelope_len> <base64(envelope)>` lines or as `BINARY` frames (`FBLK` magic, crc32c unless `features.checksum` is `NONE_CHECKSUM`), the block type being the `payload.type_url` of each block. The envelope is decoded into one exactly sized buffer per block and the block payload aliases it. Only the inline transport and no compression are supported for now, anything else fails fast with a precise message. Protocols 1.0, 3.0 and 3.1 are unchanged.
 
 ### Changed
 

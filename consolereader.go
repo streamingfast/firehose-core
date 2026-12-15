@@ -92,6 +92,18 @@ func resolveBlockType(typeOrVariant string) (blockType, nodeVariant, nodeVersion
 type ParsingStats struct {
 }
 
+// BlockEnvelope is what a protocol 4.0 block was decoded from, for a consumer storing the block
+// without marshaling it again.
+//
+// Bytes is the serialized envelope (a pbbstream.Block) exactly as received. The payload of
+// the block returned along with it aliases Bytes, so Bytes is read only and must outlive
+// the block. Trailer is the byte range of the timings trailer (field 30) in Bytes, zero when
+// absent, see [bstream.ByteRange.Without] to write Bytes without it.
+type BlockEnvelope struct {
+	Bytes   []byte
+	Trailer bstream.ByteRange
+}
+
 type ConsoleReader struct {
 	lines        chan string
 	consoleLines <-chan consoleline.Line
@@ -107,6 +119,11 @@ type ConsoleReader struct {
 	lastParentBlock       bstream.BlockRef
 	lastBlockTimestamp    time.Time
 	readPartialBlockIndex bool
+
+	// Protocol 4.0
+	init4        *consoleline.Init
+	lastTypeURL  string
+	lastEnvelope *BlockEnvelope
 
 	lib uint64
 
@@ -206,12 +223,21 @@ func (r *ConsoleReader) printStats() {
 }
 
 func (r *ConsoleReader) ReadBlock() (out *pbbstream.Block, err error) {
+	out, _, err = r.ReadBlockEnvelope()
+	return out, err
+}
+
+// ReadBlockEnvelope is ReadBlock that also returns the envelope a protocol 4.0 block was
+// decoded from, nil for the other protocol versions.
+func (r *ConsoleReader) ReadBlockEnvelope() (out *pbbstream.Block, envelope *BlockEnvelope, err error) {
+	r.lastEnvelope = nil
+
 	out, err = r.next()
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 
-	return out, nil
+	return out, r.lastEnvelope, nil
 }
 
 // ReadLines makes the reader read its lines from the given channel instead of the one
@@ -282,6 +308,12 @@ func (r *ConsoleReader) readLine(line string) (out *pbbstream.Block, err error) 
 // [READER_PROTOCOL_VERSION] sf.ethereum.type.v2.Block [NODE_NAME] [NODE_VERSION...]
 // [READER_PROTOCOL_VERSION] [NODE_VARIANT] [NODE_VERSION...]
 func (r *ConsoleReader) readInit(line string) error {
+	if version, rest, _ := strings.Cut(line, " "); version == consoleline.ProtocolVersion4 {
+		return r.readInit4(rest)
+	}
+
+	r.init4 = nil
+
 	chunks, err := splitInBoundedChunks(line, 2)
 	if err != nil {
 		return fmt.Errorf("split: %s", err)
@@ -325,6 +357,31 @@ func (r *ConsoleReader) readInit(line string) error {
 	return nil
 }
 
+// readInit4 reads the ProtoJSON ProtocolInit of a "FIRE INIT 4.0" line.
+func (r *ConsoleReader) readInit4(protocolInit string) error {
+	init, err := consoleline.ParseInitFields(consoleline.ProtocolVersion4 + " " + protocolInit)
+	if err != nil {
+		return err
+	}
+
+	r.readerProtocolVersion = consoleline.ProtocolVersion4
+	r.init4 = init
+	r.readPartialBlockIndex = false
+	r.lastTypeURL = ""
+
+	fields := []zap.Field{
+		zap.String("version", r.readerProtocolVersion),
+		zap.Stringer("encoding", init.Proto.GetFeatures().GetEncoding()),
+		zap.Stringer("checksum", init.Proto.GetFeatures().GetChecksum()),
+	}
+	if node := init.Proto.GetInfo().GetNode(); node != nil {
+		fields = append(fields, zap.String("node_name", node.Name), zap.String("node_version", node.GetVersion()))
+	}
+
+	r.logger.Info("console reader protocol version init", fields...)
+	return nil
+}
+
 // Formats
 // [block_num:342342342] [block_hash] [parent_num] [parent_hash] [lib:123123123] [timestamp:unix_nano] B64ENCODED_any // 1.0 or 3.0
 // [block_num:342342342] [partial_block_idx] [block_hash] [parent_num] [parent_hash] [lib:123123123] [timestamp:unix_nano] B64ENCODED_any // 3.1
@@ -334,6 +391,10 @@ func (r *ConsoleReader) readInit(line string) error {
 func (r *ConsoleReader) readBlock(line string) (out *pbbstream.Block, err error) {
 	if r.readerProtocolVersion == "" {
 		return nil, errReaderProtocolVersionNotSet
+	}
+
+	if r.init4 != nil {
+		return r.readBlock4Line(line)
 	}
 
 	chunks, err := splitInBoundedChunks(line, r.blockHeaderFieldCount()+1)
@@ -365,6 +426,14 @@ func (r *ConsoleReader) readDecodedBlock(line *consoleline.Block) (out *pbbstrea
 
 	if r.readerProtocolVersion == "" {
 		return nil, errReaderProtocolVersionNotSet
+	}
+
+	if r.init4 != nil {
+		if line.Err != nil {
+			return nil, line.Err
+		}
+
+		return r.buildBlock4(line.Payload)
 	}
 
 	fields, err := splitInBoundedChunks(line.Header, r.blockHeaderFieldCount())
@@ -476,6 +545,68 @@ func (r *ConsoleReader) buildBlock(chunks []string, payload func() ([]byte, erro
 	r.lastParentBlock = bstream.NewBlockRef(parentHash, parentNum)
 	r.lastBlockTimestamp = timestamp
 	r.lib = libNum
+
+	return block, nil
+}
+
+// readBlock4Line reads a protocol 4.0 "FIRE BLOCK <envelope_len> <base64(envelope)>" line that
+// was not decoded by the Splitter.
+func (r *ConsoleReader) readBlock4Line(line string) (*pbbstream.Block, error) {
+	if r.init4.Binary {
+		return nil, errors.New("text block line received but the protocol init declared the BINARY encoding")
+	}
+
+	lengthText, encoded, found := strings.Cut(line, " ")
+	if !found {
+		return nil, fmt.Errorf("2 fields required (envelope_len and payload) but found 1 for line %q", line)
+	}
+
+	length, err := strconv.ParseUint(lengthText, 10, 31)
+	if err != nil {
+		return nil, fmt.Errorf("parsing envelope_len %q: %w", lengthText, err)
+	}
+
+	envelope := make([]byte, base64.StdEncoding.DecodedLen(len(encoded)))
+	written, err := base64.StdEncoding.Decode(envelope, []byte(encoded))
+	if err != nil {
+		return nil, fmt.Errorf("decoding payload: %w", err)
+	}
+	if uint64(written) != length {
+		return nil, fmt.Errorf("decoded payload is %d bytes, envelope_len says %d", written, length)
+	}
+	envelope = envelope[:written]
+
+	return r.buildBlock4(envelope)
+}
+
+// buildBlock4 decodes the envelope of a protocol 4.0 block without copying its payload.
+func (r *ConsoleReader) buildBlock4(envelope []byte) (*pbbstream.Block, error) {
+	block := &pbbstream.Block{}
+	trailer, err := bstream.UnmarshalBlockZeroCopy(envelope, block)
+	if err != nil {
+		return nil, fmt.Errorf("decoding block envelope: %w", err)
+	}
+
+	if err := bstream.ValidateBlock(block); err != nil {
+		return nil, fmt.Errorf("invalid block envelope: %w", err)
+	}
+
+	if typeURL := block.Payload.TypeUrl; typeURL != r.lastTypeURL {
+		if r.lastTypeURL != "" {
+			r.logger.Warn("block type changed", zap.String("from", r.lastTypeURL), zap.String("to", typeURL))
+		} else {
+			r.logger.Info("block type", zap.String("type_url", typeURL))
+		}
+		r.lastTypeURL = typeURL
+		r.protoMessageType = typeURL
+	}
+
+	ConsoleReaderBlockReadCount.Inc()
+	r.lastBlock = bstream.NewBlockRef(block.Id, block.Number)
+	r.lastParentBlock = bstream.NewBlockRef(block.ParentId, block.ParentNum)
+	r.lastBlockTimestamp = block.Timestamp.AsTime()
+	r.lib = block.LibNum
+	r.lastEnvelope = &BlockEnvelope{Bytes: envelope, Trailer: trailer}
 
 	return block, nil
 }
