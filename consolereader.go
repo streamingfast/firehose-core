@@ -8,6 +8,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/emmansun/base64" // benchmarked 2.4x faster than standard encoding/base64
@@ -110,6 +111,9 @@ type ConsoleReader struct {
 	lib uint64
 
 	blockRate *dmetrics.AvgRatePromCounter
+
+	// stats is swapped at each INIT and read by the stats goroutine, hence atomic
+	stats atomic.Pointer[blockStatsRecorder]
 }
 
 func NewConsoleReader(lines chan string, blockEncoder BlockEncoder, logger *zap.Logger, tracer logging.Tracer) (mindreader.ConsolerReader, error) {
@@ -143,7 +147,7 @@ func newConsoleReader(lines chan string, logger *zap.Logger, tracer logging.Trac
 		logger: logger,
 		tracer: tracer,
 
-		blockRate: dmetrics.MustNewAvgRateFromPromCounter(ConsoleReaderBlockReadCount, 1*time.Second, 30*time.Second, "blocks"),
+		blockRate: dmetrics.MustNewAvgRateFromPromCounter(BlockReadTotal, 1*time.Second, 30*time.Second, "blocks"),
 	}
 }
 
@@ -155,6 +159,9 @@ func (r *ConsoleReader) Close() error {
 	r.closeOnce.Do(func() {
 		r.blockRate.SyncNow()
 		r.printStats()
+		if stats := r.stats.Load(); stats != nil {
+			stats.stop()
+		}
 
 		r.logger.Info("console reader done")
 		close(r.done)
@@ -185,12 +192,17 @@ func (v blockRefViewTimestamp) String() string {
 }
 
 func (r *ConsoleReader) printStats() {
-	r.logger.Info("console reader stats",
+	fields := []zap.Field{
 		zap.Stringer("block_rate", r.blockRate),
 		zap.Stringer("last_block", blockRefViewTimestamp{r.lastBlock, r.lastBlockTimestamp}),
 		zap.Stringer("last_parent_block", blockRefView{r.lastParentBlock}),
 		zap.Uint64("lib", r.lib),
-	)
+	}
+	if stats := r.stats.Load(); stats != nil && stats.plan != nil {
+		fields = append(fields, stats.rateFields()...)
+	}
+
+	r.logger.Info("console reader stats", fields...)
 }
 
 func (r *ConsoleReader) ReadBlock() (out *pbbstream.Block, err error) {
@@ -299,6 +311,9 @@ func (r *ConsoleReader) readInit(line string) error {
 	}
 
 	r.setProtoMessageType(blockType)
+	if previous := r.stats.Swap(newBlockStatsRecorder(r.logger, blockType)); previous != nil {
+		previous.stop()
+	}
 
 	r.logger.Info("console reader protocol version init",
 		zap.String("version", r.readerProtocolVersion),
@@ -325,6 +340,8 @@ func (r *ConsoleReader) readBlock(line string) (out *pbbstream.Block, err error)
 	if err != nil {
 		return nil, fmt.Errorf("splitting block log line: %w", err)
 	}
+
+	defer observeParseTime(time.Now())
 
 	encodedPayload := chunks[len(chunks)-1]
 	return r.buildBlock(chunks[:len(chunks)-1], func() ([]byte, error) {
@@ -355,6 +372,8 @@ func (r *ConsoleReader) readDecodedBlock(line *consoleline.Block) (out *pbbstrea
 		return nil, fmt.Errorf("splitting block log line: %w", err)
 	}
 
+	defer observeParseTime(time.Now())
+
 	return r.buildBlock(fields, func() ([]byte, error) {
 		return line.Payload, line.Err
 	})
@@ -368,6 +387,11 @@ func (r *ConsoleReader) blockHeaderFieldCount() int {
 		return 7
 	}
 	return 6
+}
+
+// observeParseTime records the time since `start` in the parse duration histogram, to be deferred.
+func observeParseTime(start time.Time) {
+	BlockParseDurationSeconds.ObserveSince(start)
 }
 
 // buildBlock builds the block out of the header fields of a "FIRE BLOCK" line, payload is
@@ -425,6 +449,10 @@ func (r *ConsoleReader) buildBlock(chunks []string, payload func() ([]byte, erro
 		return nil, err
 	}
 
+	if stats := r.stats.Load(); stats != nil {
+		stats.record(payloadBytes, partialBlockIndex != 0)
+	}
+
 	blockPayload := &anypb.Any{
 		TypeUrl: r.protoMessageType,
 		Value:   payloadBytes,
@@ -443,6 +471,7 @@ func (r *ConsoleReader) buildBlock(chunks []string, payload func() ([]byte, erro
 	}
 
 	ConsoleReaderBlockReadCount.Inc()
+	BlockReadTotal.Inc()
 	r.lastBlock = bstream.NewBlockRef(blockHash, blockNum)
 	r.lastParentBlock = bstream.NewBlockRef(parentHash, parentNum)
 	r.lastBlockTimestamp = timestamp

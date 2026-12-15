@@ -36,6 +36,13 @@
 //	  string failure_reason = 2 [(firehose.non_deterministic) = true];
 //	}
 //
+// # Block Stats
+//
+// [CompileBlockStatsPlan] builds a [BlockStatsPlan] telling [BlockStatsPlan.Scan] which
+// fields of a serialized block to count (elements: transactions, calls, logs, ...) or sum
+// (quantities: gas, compute units, ...). The scan reads the payload bytes directly, no
+// allocation and no decoding of the block.
+//
 // # Usage
 //
 // Locate the root Block message of a file:
