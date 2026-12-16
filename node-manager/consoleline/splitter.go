@@ -7,6 +7,7 @@ import (
 	"bytes"
 	"errors"
 	"fmt"
+	"strconv"
 	"strings"
 
 	"github.com/emmansun/base64" // benchmarked 2.4x faster than standard encoding/base64
@@ -23,7 +24,9 @@ type Block struct {
 	// separating it from the payload.
 	Header string
 
-	// Payload is the decoded base64 payload, it is nil when Err is set.
+	// Payload is the decoded base64 payload, it is nil when Err is set. With protocol 4.0
+	// it is the whole envelope (a serialized pbbstream.Block), in a buffer allocated for this
+	// block alone that the Splitter never touches again.
 	Payload []byte
 
 	// Err is set when the payload is not valid base64.
@@ -88,7 +91,88 @@ type Splitter struct {
 	// 0 until a supported "FIRE INIT" line is seen.
 	blockHeaderSpaces int
 
+	// v4 is set by a supported "FIRE INIT 4.0" line, "FIRE BLOCK" lines then carry an envelope.
+	v4       bool
+	envelope envelopeDecoder
+
 	err error
+}
+
+// maxEnvelopeLength is the largest envelope of protocol 4.0, whose base64 form fits in the
+// maximum line length.
+const maxEnvelopeLength = MaxLineLength / 4 * 3
+
+// envelopeDecoder holds the state of a protocol 4.0 "FIRE BLOCK" payload being decoded straight
+// into a buffer sized from the envelope_len header field.
+type envelopeDecoder struct {
+	// buffer is allocated for each block, never reused since the block aliases it.
+	buffer  []byte
+	length  int
+	decoded int
+}
+
+// start allocates the exactly sized buffer out of the envelope_len header field.
+func (e *envelopeDecoder) start(header []byte) error {
+	*e = envelopeDecoder{}
+
+	n, err := strconv.ParseUint(string(header), 10, 64)
+	switch {
+	case err != nil:
+		return fmt.Errorf("invalid envelope_len %q: %w", header, err)
+	case n > maxEnvelopeLength:
+		return fmt.Errorf("envelope_len %d is above the maximum of %d bytes", n, maxEnvelopeLength)
+	}
+
+	e.length = int(n)
+	e.buffer = make([]byte, n)
+	return nil
+}
+
+// decode decodes whole base64 groups after what was already decoded, failing when the data
+// does not fit the buffer.
+func (e *envelopeDecoder) decode(groups []byte) (padded bool, err error) {
+	room := e.buffer[e.decoded:]
+
+	// All the groups but the last always decode to 3 bytes, the last one can be padded
+	body := groups[:len(groups)-4]
+	if len(body)/4*3 > len(room) {
+		return false, e.errTooLarge()
+	}
+
+	if len(body) > 0 {
+		written, err := base64.StdEncoding.Decode(room, body)
+		if err != nil {
+			return false, errDecodeBase64(err.Error())
+		}
+		e.decoded += written
+		room = room[written:]
+	}
+
+	var last [3]byte
+	written, err := base64.StdEncoding.Decode(last[:], groups[len(groups)-4:])
+	if err != nil {
+		return false, errDecodeBase64(err.Error())
+	}
+	if written > len(room) {
+		return false, e.errTooLarge()
+	}
+
+	e.decoded += copy(room, last[:written])
+	return groups[len(groups)-1] == '=', nil
+}
+
+func (e *envelopeDecoder) errTooLarge() error {
+	return fmt.Errorf("decoded payload is larger than envelope_len %d", e.length)
+}
+
+// finish returns the buffer once the payload is fully decoded, failing when its size differs
+// from envelope_len.
+func (e *envelopeDecoder) finish() ([]byte, error) {
+	if e.decoded != e.length {
+		return nil, fmt.Errorf("decoded payload is %d bytes, envelope_len says %d", e.decoded, e.length)
+	}
+
+	return e.buffer, nil
 }
 
 // NewSplitter returns a Splitter handing lines to onLine and, when onBlock is non-nil,
@@ -241,12 +325,33 @@ func (s *Splitter) endText() error {
 	s.buffer.reset(strings.HasPrefix(line, blockLinePrefix))
 	s.lineLength = 0
 
-	if s.onBlock != nil && strings.HasPrefix(line, initLinePrefix) {
-		s.blockHeaderSpaces = blockHeaderSpaces(line[len(initLinePrefix):])
+	if strings.HasPrefix(line, initLinePrefix) {
+		s.readInit(line[len(initLinePrefix):])
 	}
 
 	s.onLine(line)
 	return nil
+}
+
+// readInit configures how blocks are read out of the version announced by a "FIRE INIT" line.
+// A line this splitter cannot read blocks of is left as is, the console reader reports it.
+func (s *Splitter) readInit(fields string) {
+	s.v4 = false
+	s.blockHeaderSpaces = 0
+
+	if s.onBlock == nil {
+		return
+	}
+
+	if version, _, _ := strings.Cut(fields, " "); version == ProtocolVersion4 {
+		if _, err := ParseInitFields(fields); err == nil {
+			s.v4 = true
+			s.blockHeaderSpaces = 1 // [envelope_len] [payload]
+		}
+		return
+	}
+
+	s.blockHeaderSpaces = blockHeaderSpaces(fields)
 }
 
 // blockHeaderSpaces returns the number of spaces before the payload of a "FIRE BLOCK" line
@@ -296,6 +401,9 @@ func (s *Splitter) writeBlockHeader(p []byte) ([]byte, error) {
 
 	s.header = append(s.header, p[:i]...)
 	s.state = stateBlockPayload
+	if s.v4 {
+		s.payloadErr = s.envelope.start(s.header)
+	}
 	return p[i+1:], nil
 }
 
@@ -383,8 +491,10 @@ func (s *Splitter) decode(data []byte) {
 	}
 
 	for groups := data[:full]; len(groups) > 0 && s.payloadErr == nil; {
-		room := s.buffer.room()
-		chunk := groups[:min(len(groups), len(room)/3*4)]
+		chunk := groups
+		if !s.v4 {
+			chunk = groups[:min(len(groups), len(s.buffer.room())/3*4)]
+		}
 
 		s.decodeGroups(chunk)
 		groups = groups[len(chunk):]
@@ -396,6 +506,11 @@ func (s *Splitter) decode(data []byte) {
 func (s *Splitter) decodeGroups(groups []byte) {
 	if s.payloadEnded {
 		s.payloadErr = s.decodeErr("data after padding")
+		return
+	}
+
+	if s.v4 {
+		s.payloadEnded, s.payloadErr = s.envelope.decode(groups)
 		return
 	}
 
@@ -411,6 +526,10 @@ func (s *Splitter) decodeGroups(groups []byte) {
 }
 
 func (s *Splitter) decodeErr(reason string) error {
+	return errDecodeBase64(reason)
+}
+
+func errDecodeBase64(reason string) error {
 	return fmt.Errorf("decoding payload: illegal base64 data: %s", reason)
 }
 
@@ -426,12 +545,21 @@ func (s *Splitter) endBlock() error {
 		s.payloadErr = s.decodeErr("incomplete trailing group")
 	}
 
+	var envelope []byte
+	if s.v4 && s.payloadErr == nil {
+		envelope, s.payloadErr = s.envelope.finish()
+	}
+
 	block := &Block{
 		Header:     string(s.header),
 		Err:        s.payloadErr,
 		LineLength: s.lineLength,
 	}
-	if block.Err == nil {
+	switch {
+	case block.Err != nil:
+	case s.v4:
+		block.Payload = envelope
+	default:
 		block.Payload = s.buffer.bytes()
 	}
 
@@ -450,4 +578,5 @@ func (s *Splitter) resetBlock() {
 	s.payloadEnded = false
 	s.pendingCR = false
 	s.payloadErr = nil
+	s.envelope = envelopeDecoder{}
 }
