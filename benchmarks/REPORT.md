@@ -3,8 +3,8 @@
 Status: research only, no production code changed. Benchmarks live in this package
 (`benchmarks/`) and next to the code they measure (`node-manager/consoleline`,
 `node-manager/mindreader`); all are skipped unless their input/env var is set, so
-`go test ./...` stays fast (see section 7). The frozen protocol 4.0 spec is `plans/latency/PROTOCOL_4_0.md`
-(section 5 summarizes it).
+`go test ./...` stays fast (see section 7). The protocol 4.0 design
+lives in the firehose-docs project (section 5 summarizes it).
 
 Scope: chains with large per-block payloads and low block time. Real samples used: Solana head block (slot 481871000, 636 trx, **2.34 MB protobuf**, ~3.1 MB base64 line, 400 ms slots so ~2.5 blocks/s) and Base head
 block #70384633 (41 trx, 337 calls): **350 KB protobuf, 467 KB `FIRE BLOCK` line**. Larger sizes
