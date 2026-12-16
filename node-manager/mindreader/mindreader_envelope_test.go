@@ -115,14 +115,14 @@ func TestMindReaderPlugin_ObserveNodeToReader(t *testing.T) {
 			block := newTimedBlock(10, []byte("p"))
 			block.Trailer = &pbbstream.BlockTrailer{Timings: test.timings}
 
-			emitted := histogramSamples(t, "firehose_block_node_to_reader_seconds", "")
-			firstSeen := histogramSamples(t, "firehose_block_first_seen_to_reader_seconds", "")
+			emitted := histogramSamples(t, "firehose_block_node_emitted_to_reader_received_seconds", "")
+			firstSeen := histogramSamples(t, "firehose_block_node_first_seen_to_reader_received_seconds", "")
 			intake := histogramSamples(t, "firehose_block_stage_duration_seconds", "node_intake")
 
 			plugin.observeNodeToReader(block, receivedAt)
 
-			assert.Equal(t, emitted+test.emittedLeg, histogramSamples(t, "firehose_block_node_to_reader_seconds", ""))
-			assert.Equal(t, firstSeen+test.firstSeenLeg, histogramSamples(t, "firehose_block_first_seen_to_reader_seconds", ""))
+			assert.Equal(t, emitted+test.emittedLeg, histogramSamples(t, "firehose_block_node_emitted_to_reader_received_seconds", ""))
+			assert.Equal(t, firstSeen+test.firstSeenLeg, histogramSamples(t, "firehose_block_node_first_seen_to_reader_received_seconds", ""))
 			assert.Equal(t, intake+test.intakeStage, histogramSamples(t, "firehose_block_stage_duration_seconds", "node_intake"))
 		})
 	}

@@ -63,13 +63,13 @@ var blockAge = prometheus.NewHistogramVec(prometheus.HistogramOpts{
 var BlockFirstSeenToReaderBuckets = []float64{0.0005, 0.001, 0.0025, 0.005, 0.01, 0.025, 0.05, 0.1, 0.25, 0.5, 1, 2.5, 5, 10}
 
 var blockFirstSeenToReader = prometheus.NewHistogramVec(prometheus.HistogramOpts{
-	Name:    "firehose_block_first_seen_to_reader_seconds",
+	Name:    "firehose_block_node_first_seen_to_reader_received_seconds",
 	Help:    "Time between the block first_seen_at set by the tracer (earliest moment the node has the block) and its received_at set by the reader, only observed when first_seen_at is present",
 	Buckets: BlockFirstSeenToReaderBuckets,
 }, []string{"component"})
 
 var blockNodeToReader = prometheus.NewHistogramVec(prometheus.HistogramOpts{
-	Name:    "firehose_block_node_to_reader_seconds",
+	Name:    "firehose_block_node_emitted_to_reader_received_seconds",
 	Help:    "Time between the block emitted_at set by the tracer and its received_at set by the reader, only observed when emitted_at is present",
 	Buckets: BlockNodeToReaderBuckets,
 }, []string{"component"})
