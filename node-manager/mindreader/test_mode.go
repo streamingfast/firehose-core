@@ -216,23 +216,12 @@ func (c *TestModeComparator) CompareBlock(ctx context.Context, testingBlock *pbb
 		Payload:   response.Block,
 	}
 
-	if c.sanitizer != nil {
-		testingBlock = c.sanitizer(testingBlock)
-		productionBlock = c.sanitizer(productionBlock)
-	}
-
-	testingChainBlock, err := c.registry.Unmarshal(testingBlock.Payload)
+	testingChainBlock, productionChainBlock, equal, err := c.comparePayloads(testingBlock, productionBlock)
 	if err != nil {
-		return fmt.Errorf("unmarshal testing block payload: %w", err)
+		return err
 	}
 
-	productionChainBlock, err := c.registry.Unmarshal(productionBlock.Payload)
-	if err != nil {
-		return fmt.Errorf("unmarshal production block payload: %w", err)
-	}
-
-	// Compare the chain-specific payload
-	if proto.Equal(testingChainBlock, productionChainBlock) {
+	if equal {
 		TestModeBlocksCompared.Inc()
 		TestModeBlocksComparedMatched.Inc()
 		fmt.Printf("✅ Block %d (%s) matches production\n", testingBlock.Number, testingBlock.Id)
@@ -244,6 +233,31 @@ func (c *TestModeComparator) CompareBlock(ctx context.Context, testingBlock *pbb
 	TestModeBlocksCompared.Inc()
 	TestModeBlocksComparedMismatched.Inc()
 	return c.generateDiff(testingBlock.Number, testingBlock.Id, testingChainBlock, productionChainBlock)
+}
+
+// comparePayloads compares the chain specific payload of both blocks, and only it: the rest
+// of the envelope is ignored. In particular the timings (started_at, emitted_at, received_at)
+// differ on every run by nature, they are cleared before anything is compared.
+func (c *TestModeComparator) comparePayloads(testingBlock, productionBlock *pbbstream.Block) (testingChain, productionChain proto.Message, equal bool, err error) {
+	testingBlock.Trailer = nil
+	productionBlock.Trailer = nil
+
+	if c.sanitizer != nil {
+		testingBlock = c.sanitizer(testingBlock)
+		productionBlock = c.sanitizer(productionBlock)
+	}
+
+	testingChain, err = c.registry.Unmarshal(testingBlock.Payload)
+	if err != nil {
+		return nil, nil, false, fmt.Errorf("unmarshal testing block payload: %w", err)
+	}
+
+	productionChain, err = c.registry.Unmarshal(productionBlock.Payload)
+	if err != nil {
+		return nil, nil, false, fmt.Errorf("unmarshal production block payload: %w", err)
+	}
+
+	return testingChain, productionChain, proto.Equal(testingChain, productionChain), nil
 }
 
 // checkLIB validates the LIB (last final block) of an output block and emits a

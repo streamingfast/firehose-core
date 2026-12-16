@@ -7,6 +7,7 @@ import (
 	"math/rand"
 	"strings"
 	"testing"
+	"time"
 
 	pbbstream "github.com/streamingfast/bstream/pb/sf/bstream/v1"
 	"github.com/stretchr/testify/assert"
@@ -190,4 +191,32 @@ func TestSplitter4_VersionSwitch(t *testing.T) {
 	require.Len(t, got, 3)
 	require.NotNil(t, got[2].Block)
 	assert.Equal(t, "abc", string(got[2].Block.Payload))
+}
+
+func TestSplitter4_ReceivedAt(t *testing.T) {
+	input := "FIRE INIT 4.0 {}\n" + textBlock4(testEnvelope(t, 10, []byte("payload")))
+
+	before := time.Now()
+	got, err := runSplitter([]byte(input), 1<<30, true)
+	after := time.Now()
+	require.NoError(t, err)
+
+	var block *Block
+	for _, c := range got {
+		if c.Block != nil {
+			block = c.Block
+		}
+	}
+	require.NotNil(t, block)
+
+	assert.False(t, block.ReceivedAt.Before(before))
+	assert.False(t, block.ReceivedAt.After(after))
+	_, hasMonotonic := monotonicReading(block.ReceivedAt)
+	assert.True(t, hasMonotonic, "ReceivedAt must carry the monotonic clock reading")
+}
+
+// monotonicReading reports whether t was not stripped of its monotonic clock reading, a time
+// that has one differs from its Round(0) stripped form in how it prints.
+func monotonicReading(t time.Time) (time.Time, bool) {
+	return t, strings.Contains(t.String(), "m=")
 }

@@ -31,6 +31,7 @@ import (
 	pbbstream "github.com/streamingfast/bstream/pb/sf/bstream/v1"
 	"github.com/streamingfast/dstore"
 	"github.com/streamingfast/firehose-core/internal/utils"
+	fcmetrics "github.com/streamingfast/firehose-core/metrics"
 	nodeManager "github.com/streamingfast/firehose-core/node-manager"
 	"github.com/streamingfast/firehose-core/node-manager/consoleline"
 	"github.com/streamingfast/firehose-core/node-manager/metrics"
@@ -38,6 +39,9 @@ import (
 	"github.com/streamingfast/shutter"
 	"go.uber.org/zap"
 )
+
+// latency observes the block latency metric family for the reader.
+var latency = fcmetrics.NewBlockLatency("reader")
 
 var (
 	oneblockSuffixRegexp = regexp.MustCompile(`^[\w\-]+$`)
@@ -66,6 +70,27 @@ type BlockLineConsoleReader interface {
 	ConsolerReader
 
 	ReadLines(lines <-chan consoleline.Line)
+}
+
+// EnvelopeConsoleReader is a ConsolerReader that also gives the envelope a protocol 4.0 block
+// was decoded from (nil for the other protocol versions), so the block can be stored without
+// being marshaled again.
+type EnvelopeConsoleReader interface {
+	ConsolerReader
+
+	ReadBlockEnvelope() (*pbbstream.Block, *consoleline.Envelope, error)
+}
+
+// readBlock is a block going through the read flow.
+type readBlock struct {
+	block *pbbstream.Block
+
+	// envelope is the envelope the block can be stored from, nil when the block has none or
+	// does not match it anymore.
+	envelope *consoleline.Envelope
+
+	// receivedAt is when the full block was received (monotonic clock reading).
+	receivedAt time.Time
 }
 
 type ConsolerReaderFactory func(lines chan string) (ConsolerReader, error)
@@ -271,7 +296,7 @@ func sampleStats(samples []readBlockSample) (avg, last time.Duration, count int)
 }
 
 func (p *MindReaderPlugin) launch() {
-	blocks := make(chan *pbbstream.Block, p.channelCapacity)
+	blocks := make(chan *readBlock, p.channelCapacity)
 	p.zlogger.Info("launching blocks reading loop", zap.Int("capacity", p.channelCapacity))
 	go p.consumeReadFlow(blocks)
 
@@ -292,7 +317,7 @@ func (p *MindReaderPlugin) launch() {
 				pruneSamples(&p.onBlockWrittenSamples, cutoff)
 				pruneSamples(&p.pushBlockSamples, cutoff)
 
-				readBlockAvg, readBlockLast, readBlockCount := sampleStats(p.readBlockSamples)
+				decodeAvg, decodeLast, readBlockCount := sampleStats(p.readBlockSamples)
 				headUpdaterAvg, _, _ := sampleStats(p.headUpdaterSamples)
 				storeBlockAvg, _, _ := sampleStats(p.storeBlockSamples)
 				onBlockWrittenAvg, _, _ := sampleStats(p.onBlockWrittenSamples)
@@ -304,8 +329,8 @@ func (p *MindReaderPlugin) launch() {
 					zap.Int("channel_cap", channelCap),
 					zap.Bool("channel_full", channelLen == channelCap),
 					zap.Int("blocks_5m", readBlockCount),
-					zap.Duration("read_block_last", readBlockLast),
-					zap.Duration("read_block_avg_5m", readBlockAvg),
+					zap.Duration("received_to_decoded_last", decodeLast),
+					zap.Duration("received_to_decoded_avg_5m", decodeAvg),
 					zap.Duration("head_updater_avg_5m", headUpdaterAvg),
 					zap.Duration("store_block_avg_5m", storeBlockAvg),
 					zap.Duration("on_block_written_avg_5m", onBlockWrittenAvg),
@@ -363,7 +388,7 @@ func (p *MindReaderPlugin) waitForReadFlowToComplete() {
 }
 
 // consumeReadFlow is the one function blocking termination until consumption/writeBlock/upload is done
-func (p *MindReaderPlugin) consumeReadFlow(blocks <-chan *pbbstream.Block) {
+func (p *MindReaderPlugin) consumeReadFlow(blocks <-chan *readBlock) {
 	p.zlogger.Info("starting consume flow")
 	defer close(p.consumeReadFlowDone)
 	logger := p.zlogger.Named("consumer flow")
@@ -405,7 +430,7 @@ func (p *MindReaderPlugin) consumeReadFlow(blocks <-chan *pbbstream.Block) {
 
 	for {
 		p.zlogger.Debug("waiting to consume next block")
-		block, ok := <-blocks
+		item, ok := <-blocks
 		if !ok {
 			p.zlogger.Info("all blocks in channel were drained, exiting read flow")
 			if p.archiver != nil {
@@ -417,6 +442,7 @@ func (p *MindReaderPlugin) consumeReadFlow(blocks <-chan *pbbstream.Block) {
 			return
 		}
 
+		block := item.block
 		logger.Debug("got one block", zap.Uint64("block_num", block.Number))
 
 		// In test mode, compare blocks instead of storing them
@@ -441,9 +467,15 @@ func (p *MindReaderPlugin) consumeReadFlow(blocks <-chan *pbbstream.Block) {
 			logger.Debug("In archiver")
 			// Normal mode: store block
 			storeBlockStart := time.Now()
-			err := p.archiver.StoreBlock(ctx, block)
+			var err error
+			if item.envelope != nil {
+				err = p.archiver.StoreBlockEnvelope(ctx, block, item.envelope)
+			} else {
+				err = p.archiver.StoreBlock(ctx, block)
+			}
 			logger.Debug("Block stored")
 			p.recordSample(&p.storeBlockSamples, storeBlockStart)
+			latency.ObserveStage(fcmetrics.StageStore, time.Since(storeBlockStart))
 			logger.Debug("Block record samples")
 			if err != nil {
 				logger.Error("failed storing block in archiver, shutting down and trying to send next blocks individually. You will need to reprocess over this range.", zap.Error(err), zap.String("received_block", block.Id), zap.Uint64("received_block_num", block.Number))
@@ -456,6 +488,7 @@ func (p *MindReaderPlugin) consumeReadFlow(blocks <-chan *pbbstream.Block) {
 			}
 
 			logger.Debug("Post block stored and record")
+			p.observeCheckpoint(fcmetrics.CheckpointStored, block, item.receivedAt)
 
 			if p.onBlockWritten != nil {
 
@@ -467,6 +500,7 @@ func (p *MindReaderPlugin) consumeReadFlow(blocks <-chan *pbbstream.Block) {
 				logger.Debug("onBlockWritten after")
 
 				p.recordSample(&p.onBlockWrittenSamples, onBlockWrittenStart)
+				latency.ObserveStage(fcmetrics.StageCallback, time.Since(onBlockWrittenStart))
 
 				if err != nil {
 					logger.Error("onBlockWritten callback failed", zap.Error(err))
@@ -477,6 +511,8 @@ func (p *MindReaderPlugin) consumeReadFlow(blocks <-chan *pbbstream.Block) {
 
 					continue
 				}
+
+				p.observeCheckpoint(fcmetrics.CheckpointWrittenCB, block, item.receivedAt)
 			}
 		}
 
@@ -488,6 +524,7 @@ func (p *MindReaderPlugin) consumeReadFlow(blocks <-chan *pbbstream.Block) {
 			pushBlockStart := time.Now()
 			err := p.blockStreamServer.PushBlock(block)
 			p.recordSample(&p.pushBlockSamples, pushBlockStart)
+			latency.ObserveStage(fcmetrics.StagePush, time.Since(pushBlockStart))
 
 			logger.Debug("Block stream server post record sample")
 			if err != nil {
@@ -499,7 +536,30 @@ func (p *MindReaderPlugin) consumeReadFlow(blocks <-chan *pbbstream.Block) {
 
 				continue
 			}
+
+			p.observeCheckpoint(fcmetrics.CheckpointPushed, block, item.receivedAt)
 		}
+	}
+}
+
+// observeCheckpoint records the age of the block at a checkpoint (metric and debug log).
+// The age is measured from the block timestamp, receivedAt only gives the time spent in the
+// reader in the log.
+func (p *MindReaderPlugin) observeCheckpoint(checkpoint fcmetrics.Checkpoint, block *pbbstream.Block, receivedAt time.Time) {
+	if block.Timestamp == nil {
+		return
+	}
+
+	now := time.Now()
+	age := latency.ObserveAge(checkpoint, block.Timestamp.AsTime(), now)
+
+	if ce := p.zlogger.Check(zap.DebugLevel, "block checkpoint"); ce != nil {
+		ce.Write(
+			zap.String("checkpoint", string(checkpoint)),
+			zap.Uint64("block_num", block.Number),
+			zap.Int64("age_ms", age.Milliseconds()),
+			zap.Duration("since_received", now.Sub(receivedAt)),
+		)
 	}
 }
 
@@ -514,18 +574,47 @@ func (p *MindReaderPlugin) drainMessages() {
 	}
 }
 
-func (p *MindReaderPlugin) readOneMessage(blocks chan<- *pbbstream.Block) error {
-	start := time.Now()
-	block, err := p.consoleReader.ReadBlock()
+func (p *MindReaderPlugin) readOneMessage(blocks chan<- *readBlock) error {
+	var block *pbbstream.Block
+	var envelope *consoleline.Envelope
+	var err error
+
+	if envelopeReader, ok := p.consoleReader.(EnvelopeConsoleReader); ok {
+		block, envelope, err = envelopeReader.ReadBlockEnvelope()
+	} else {
+		block, err = p.consoleReader.ReadBlock()
+	}
 	if err != nil {
 		return err
 	}
-	p.recordSample(&p.readBlockSamples, start)
 
+	// The block is complete when the console reader gives it to us, which is also the best
+	// receive time we have for a reader that does not give its own.
+	receivedAt := time.Now()
+	if envelope != nil {
+		receivedAt = envelope.ReceivedAt
+	}
+
+	// Received to decoded is the real cost of getting a block out of the received line,
+	// timing ReadBlock itself would also time the wait for the next line.
+	p.recordSample(&p.readBlockSamples, receivedAt)
+	latency.ObserveStage(fcmetrics.StageDecode, time.Since(receivedAt))
+	if envelope != nil {
+		p.observeNodeToReader(block, receivedAt)
+	}
+	p.observeCheckpoint(fcmetrics.CheckpointReceived, block, receivedAt)
+	p.observeCheckpoint(fcmetrics.CheckpointRead, block, receivedAt)
+
+	libNum := block.LibNum
 	utils.ClampLibNum(block, p.zlogger, metrics.InvalidLibNumClampedCount)
 
 	if p.forceFinalityAfterBlocks != nil {
 		utils.TweakBlockFinality(block, *p.forceFinalityAfterBlocks)
+	}
+
+	if block.LibNum != libNum {
+		// The envelope does not describe the block anymore, it is marshaled to be stored.
+		envelope = nil
 	}
 
 	if block.Number < bstream.GetProtocolFirstStreamableBlock {
@@ -551,7 +640,7 @@ func (p *MindReaderPlugin) readOneMessage(blocks chan<- *pbbstream.Block) error 
 		p.recordSample(&p.headUpdaterSamples, headUpdaterStart)
 	}
 
-	blocks <- block
+	blocks <- &readBlock{block: block, envelope: envelope, receivedAt: receivedAt}
 
 	if p.stopBlock != 0 && block.Number >= p.stopBlock && !p.IsTerminating() {
 		p.zlogger.Info("shutting down because requested end block reached", zap.Stringer("block", block))
@@ -618,4 +707,28 @@ func (p *MindReaderPlugin) LastSeenBlock() bstream.BlockRef {
 	defer p.lastSeenBlockLock.RUnlock()
 
 	return p.lastSeenBlock
+}
+
+// observeNodeToReader records the node to reader legs from the timings set by the tracer, each
+// one only when its timestamps are present: received_at minus emitted_at, received_at minus
+// first_seen_at and the node intake delay (first_seen_at to started_at).
+func (p *MindReaderPlugin) observeNodeToReader(block *pbbstream.Block, receivedAt time.Time) {
+	timings := block.GetTrailer().GetTimings()
+
+	if timings.GetEmittedAt() != nil {
+		d := latency.ObserveNodeToReader(timings.GetEmittedAt().AsTime(), receivedAt)
+		p.zlogger.Debug("block node to reader", zap.Uint64("block_num", block.Number), zap.Duration("duration", d))
+	}
+
+	if timings.GetFirstSeenAt() != nil {
+		firstSeenAt := timings.GetFirstSeenAt().AsTime()
+		d := latency.ObserveFirstSeenToReader(firstSeenAt, receivedAt)
+		p.zlogger.Debug("block first seen to reader", zap.Uint64("block_num", block.Number), zap.Duration("duration", d))
+
+		if timings.GetStartedAt() != nil {
+			intake := timings.GetStartedAt().AsTime().Sub(firstSeenAt)
+			latency.ObserveStage(fcmetrics.StageNodeIntake, intake)
+			p.zlogger.Debug("block node intake", zap.Uint64("block_num", block.Number), zap.Duration("duration", intake))
+		}
+	}
 }

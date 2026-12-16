@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/emmansun/base64" // benchmarked 2.4x faster than standard encoding/base64
 )
@@ -34,6 +35,10 @@ type Block struct {
 
 	// LineLength is the length in bytes of the line as it was read, newline excluded.
 	LineLength int
+
+	// ReceivedAt is when the Splitter completed the line, it carries the process monotonic
+	// clock reading so durations measured from it are not affected by wall clock changes.
+	ReceivedAt time.Time
 }
 
 // Summary returns the line as text with its payload replaced by its decoded size, for the
@@ -554,6 +559,7 @@ func (s *Splitter) endBlock() error {
 		Header:     string(s.header),
 		Err:        s.payloadErr,
 		LineLength: s.lineLength,
+		ReceivedAt: time.Now(),
 	}
 	switch {
 	case block.Err != nil:

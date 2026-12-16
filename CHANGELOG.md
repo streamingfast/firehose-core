@@ -24,9 +24,14 @@ If you were at `firehose-core` version `1.0.0` and are bumping to `1.1.0`, you s
 - Add `firecore_block_read_total` counter, incremented for every block read by the console reader.
 - The periodic `console reader stats` log line now includes a rate per element and quantity kind (`transaction_rate`, `call_rate`, `log_rate`, `gas_rate`, ...) when the block type has a known plan.
 - Reader support for Firehose protocol 4.0: `FIRE INIT 4.0 <ProtocolInit as ProtoJSON>` (`features` parsed strictly, `info` leniently) and blocks sent as `pbbstream.Block` envelopes in `FIRE BLOCK <envelope_len> <base64(envelope)>` lines, the block type being the `payload.type_url` of each block. The envelope is decoded into one exactly sized buffer per block and the block payload aliases it. Only the inline transport, the `BASE64` encoding and no compression are supported for now, anything else fails fast with a precise message. Protocols 1.0, 3.0 and 3.1 are unchanged.
+- Reader sets the `received_at` timing of protocol 4.0 blocks in memory when the full block is received (it is never written by the tracer), and removes the timings trailer (envelope field 30) when storing one-block files: the file is written straight from the received envelope bytes (no marshal, one or two segments), byte identical to what the previous marshaling path writes for a block without timings. Timings travel on the live path only (relayer, firehose, substreams).
+- Add node intake metrics from the new tracer-set `first_seen_at` timing (earliest moment the node has the block): `firehose_block_stage_duration_seconds{stage="node_intake"}` (`first_seen_at` to `started_at`) and `firehose_block_node_first_seen_to_reader_received_seconds{component}` (`first_seen_at` to the reader `received_at`, next to the `emitted_at` based `firehose_block_node_emitted_to_reader_received_seconds`). Skipped when the tracer did not set it.
+- Protocol 4.0 blocks now feed the per-block `firecore_block_size_bytes`, `firecore_partial_block_size_bytes`, element and quantity metrics and `firecore_block_parse_duration_seconds` like the 3.x ones (for 4.0 the parse duration is the envelope decode).
+- Add the block latency metrics family, shared in `metrics` so every component uses the same names and buckets: `firehose_block_stage_duration_seconds{component,stage}` (decode, store, callback, push), `firehose_block_age_seconds{component,checkpoint}` (received, read, stored, written_cb, pushed, every block observed, no gating) and `firehose_block_node_emitted_to_reader_received_seconds{component}` (only when the tracer set `emitted_at`). The reader also logs each checkpoint age at debug level.
 
 ### Changed
 
+- The 30 seconds `mindreader stats` log no longer reports `read_block_last` and `read_block_avg_5m`, they timed the wait for the next block so they only reflected the time between blocks. They are replaced by `received_to_decoded_last` and `received_to_decoded_avg_5m`, the time from the block being fully received to it being decoded.
 - Refresh the embedded `sf.ethereum.type.v2` well-known proto from `streamingfast/firehose-ethereum` (BSR commit `42bd1d85`). Tools like `firecore tools print` and `compare-blocks` now decode the Morph fields (`MorphTrxInput`, `MorphL1MessageTrxInput`, `MorphTrxOutput`, `BlockHeader.morph_next_l1_msg_index`, `TRX_TYPE_MORPH`, `TRX_TYPE_MORPH_L1_MESSAGE`) instead of showing them as unknown fields.
 
 ### Deprecated
@@ -40,6 +45,10 @@ If you were at `firehose-core` version `1.0.0` and are bumping to `1.1.0`, you s
 ### Fixed
 
 - Fix a race in the block hub (relayer, firehose, substreams tier1) where streams joining at the same time could overwrite each other's subscription. A stream that lost its subscription got the blocks the hub already held and then no live blocks and no error, so it stayed connected and silent until restarted (bump `github.com/streamingfast/bstream`, streamingfast/bstream#97).
+
+### Security
+
+- Bump `golang.org/x/net` to `v0.64.0` and the Go version of the Docker image and release workflow to `1.27.5`, fixing the high severity vulnerabilities (CVE-2026-97044, CVE-2026-97047, CVE-2026-97048, CVE-2026-97050) reported by the image scan.
 
 ## v1.22.1
 

@@ -11,6 +11,8 @@ import (
 	"time"
 	"unsafe"
 
+	"github.com/prometheus/client_golang/prometheus"
+	dto "github.com/prometheus/client_model/go"
 	pbbstream "github.com/streamingfast/bstream/pb/sf/bstream/v1"
 	"github.com/streamingfast/firehose-core/node-manager/consoleline"
 	"github.com/streamingfast/firehose-core/node-manager/superviser"
@@ -225,4 +227,94 @@ func TestConsoleReader_Blocks4FromNodeProcess(t *testing.T) {
 			assert.Equal(t, len(payloads), plugin.blockLines)
 		})
 	}
+}
+
+func TestConsoleReader_Block4ReceivedAt(t *testing.T) {
+	reader := newConsoleReader(nil, zlogTest, tracerTest)
+	_, err := reader.readLine("FIRE INIT 4.0 {}")
+	require.NoError(t, err)
+
+	tests := []struct {
+		name  string
+		block *pbbstream.Block
+	}{
+		{name: "tracer timings", block: testBlock4(10, "type.googleapis.com/sf.test.Block", []byte("p"))},
+		{name: "no trailer", block: func() *pbbstream.Block {
+			b := testBlock4(11, "type.googleapis.com/sf.test.Block", []byte("p"))
+			b.Trailer = nil
+			return b
+		}()},
+		{name: "trailer without timings", block: func() *pbbstream.Block {
+			b := testBlock4(12, "type.googleapis.com/sf.test.Block", []byte("p"))
+			b.Trailer = &pbbstream.BlockTrailer{}
+			return b
+		}()},
+	}
+
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			env := envelope4(t, test.block)
+			receivedAt := time.Now()
+
+			lines := make(chan consoleline.Line, 1)
+			lines <- consoleline.Line{Block: &consoleline.Block{Header: fmt.Sprint(len(env)), Payload: env, ReceivedAt: receivedAt}}
+			reader.ReadLines(lines)
+
+			block, envelope, err := reader.ReadBlockEnvelope()
+			require.NoError(t, err)
+
+			// Set in memory, in the received block only
+			require.NotNil(t, block.Trailer.GetTimings().GetReceivedAt())
+			assert.True(t, block.Trailer.Timings.ReceivedAt.AsTime().Equal(receivedAt))
+			assert.Equal(t, receivedAt, envelope.ReceivedAt)
+
+			// Tracer timings are kept
+			assert.Equal(t, test.block.GetTrailer().GetTimings().GetStartedAt().AsTime(), block.Trailer.Timings.GetStartedAt().AsTime())
+
+			// The envelope bytes are untouched, they never carry received_at
+			untouched := &pbbstream.Block{}
+			_, err = untouched.UnmarshalCopy(envelope.Bytes)
+			require.NoError(t, err)
+			assert.Nil(t, untouched.GetTrailer().GetTimings().GetReceivedAt())
+			assert.Equal(t, env, envelope.Bytes)
+		})
+	}
+}
+
+func histogramCount(t *testing.T, collector prometheus.Collector) uint64 {
+	t.Helper()
+
+	ch := make(chan prometheus.Metric, 8)
+	collector.Collect(ch)
+	close(ch)
+
+	var count uint64
+	for metric := range ch {
+		out := &dto.Metric{}
+		require.NoError(t, metric.Write(out))
+		count += out.GetHistogram().GetSampleCount()
+	}
+	return count
+}
+
+// The per block size and parse duration metrics of the 3.x path also cover the 4.0 path
+func TestConsoleReader_Block4Stats(t *testing.T) {
+	reader := newConsoleReader(nil, zlogTest, tracerTest)
+	_, err := reader.readLine("FIRE INIT 4.0 {}")
+	require.NoError(t, err)
+
+	sizes, partials, parses := histogramCount(t, BlockSizeBytes), histogramCount(t, PartialBlockSizeBytes), histogramCount(t, BlockParseDurationSeconds)
+
+	full := testBlock4(10, "type.googleapis.com/sf.test.Block", bytes.Repeat([]byte("p"), 100))
+	partial := testBlock4(11, "type.googleapis.com/sf.test.Block", []byte("partial"))
+	partial.PartialIndex = 1
+
+	for _, block := range []*pbbstream.Block{full, partial} {
+		_, err := reader.readDecodedBlock(&consoleline.Block{Payload: envelope4(t, block)})
+		require.NoError(t, err)
+	}
+
+	assert.Equal(t, sizes+1, histogramCount(t, BlockSizeBytes))
+	assert.Equal(t, partials+1, histogramCount(t, PartialBlockSizeBytes))
+	assert.Equal(t, parses+2, histogramCount(t, BlockParseDurationSeconds))
 }

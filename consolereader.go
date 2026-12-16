@@ -13,7 +13,6 @@ import (
 
 	"github.com/emmansun/base64" // benchmarked 2.4x faster than standard encoding/base64
 	"github.com/streamingfast/bstream"
-	"github.com/streamingfast/bstream/iox"
 	pbbstream "github.com/streamingfast/bstream/pb/sf/bstream/v1"
 	"github.com/streamingfast/dmetrics"
 	"github.com/streamingfast/firehose-core/node-manager/consoleline"
@@ -93,17 +92,8 @@ func resolveBlockType(typeOrVariant string) (blockType, nodeVariant, nodeVersion
 type ParsingStats struct {
 }
 
-// BlockEnvelope is what a protocol 4.0 block was decoded from, for a consumer storing the block
-// without marshaling it again.
-//
-// Bytes is the serialized envelope (a pbbstream.Block) exactly as received. The payload of
-// the block returned along with it aliases Bytes, so Bytes is read only and must outlive
-// the block. Trailer is the byte range of the timings trailer (field 30) in Bytes, zero when
-// absent, see [iox.ByteRange.Without] to write Bytes without it.
-type BlockEnvelope struct {
-	Bytes   []byte
-	Trailer iox.ByteRange
-}
+// BlockEnvelope is what a protocol 4.0 block was decoded from, see [consoleline.Envelope].
+type BlockEnvelope = consoleline.Envelope
 
 type ConsoleReader struct {
 	lines        chan string
@@ -364,6 +354,12 @@ func (r *ConsoleReader) readInit4(protocolInit string) error {
 
 	r.readerProtocolVersion = consoleline.ProtocolVersion4
 	r.init4 = init
+
+	// The block type is only known with the first block of a 4.0 stream, the stats recorder is
+	// created then (see buildBlock4).
+	if previous := r.stats.Swap(nil); previous != nil {
+		previous.stop()
+	}
 	r.readPartialBlockIndex = false
 	r.lastTypeURL = ""
 
@@ -422,7 +418,7 @@ func (r *ConsoleReader) readDecodedBlock(line *consoleline.Block) (out *pbbstrea
 			return nil, line.Err
 		}
 
-		return r.buildBlock4(line.Payload)
+		return r.buildBlock4(line.Payload, line.ReceivedAt)
 	}
 
 	fields, err := splitInBoundedChunks(line.Header, r.blockHeaderFieldCount())
@@ -556,11 +552,15 @@ func (r *ConsoleReader) readBlock4Line(line string) (*pbbstream.Block, error) {
 		return nil, err
 	}
 
-	return r.buildBlock4(envelope)
+	return r.buildBlock4(envelope, time.Now())
 }
 
 // buildBlock4 decodes the envelope of a protocol 4.0 block without copying its payload.
-func (r *ConsoleReader) buildBlock4(envelope []byte) (*pbbstream.Block, error) {
+// receivedAt is when the full block was received, it is set in memory as the received_at
+// timing of the block (never written by the tracer, and not part of the envelope bytes).
+func (r *ConsoleReader) buildBlock4(envelope []byte, receivedAt time.Time) (*pbbstream.Block, error) {
+	defer observeParseTime(time.Now())
+
 	block := &pbbstream.Block{}
 	trailer, err := block.UnmarshalZeroCopy(envelope)
 	if err != nil {
@@ -579,6 +579,16 @@ func (r *ConsoleReader) buildBlock4(envelope []byte) (*pbbstream.Block, error) {
 		}
 		r.lastTypeURL = typeURL
 		r.protoMessageType = typeURL
+
+		// Per block type element and quantity stats, same as the 3.x INIT does
+		blockType := strings.TrimPrefix(typeURL, "type.googleapis.com/")
+		if previous := r.stats.Swap(newBlockStatsRecorder(r.logger, blockType)); previous != nil {
+			previous.stop()
+		}
+	}
+
+	if stats := r.stats.Load(); stats != nil {
+		stats.record(block.Payload.Value, block.PartialIndex != 0)
 	}
 
 	ConsoleReaderBlockReadCount.Inc()
@@ -586,7 +596,19 @@ func (r *ConsoleReader) buildBlock4(envelope []byte) (*pbbstream.Block, error) {
 	r.lastParentBlock = bstream.NewBlockRef(block.ParentId, block.ParentNum)
 	r.lastBlockTimestamp = block.Timestamp.AsTime()
 	r.lib = block.LibNum
-	r.lastEnvelope = &BlockEnvelope{Bytes: envelope, Trailer: trailer}
+	if receivedAt.IsZero() {
+		receivedAt = time.Now()
+	}
+
+	if block.Trailer == nil {
+		block.Trailer = &pbbstream.BlockTrailer{}
+	}
+	if block.Trailer.Timings == nil {
+		block.Trailer.Timings = &pbbstream.BlockTimings{}
+	}
+	block.Trailer.Timings.ReceivedAt = timestamppb.New(receivedAt)
+
+	r.lastEnvelope = &BlockEnvelope{Bytes: envelope, Trailer: trailer, ReceivedAt: receivedAt}
 
 	return block, nil
 }

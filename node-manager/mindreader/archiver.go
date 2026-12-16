@@ -15,14 +15,18 @@
 package mindreader
 
 import (
+	"bytes"
 	"context"
+	"encoding/binary"
 	"fmt"
 	"io"
 
 	pbbstream "github.com/streamingfast/bstream/pb/sf/bstream/v1"
 
 	"github.com/streamingfast/bstream"
+	"github.com/streamingfast/dbin"
 	"github.com/streamingfast/dstore"
+	"github.com/streamingfast/firehose-core/node-manager/consoleline"
 	"github.com/streamingfast/logging"
 	"github.com/streamingfast/shutter"
 	"go.uber.org/zap"
@@ -95,6 +99,16 @@ func (a *Archiver) StoreBlock(ctx context.Context, block *pbbstream.Block) error
 		return nil
 	}
 
+	// The timings trailer only lives on the live path, one-block files never carry it. A
+	// block read without its envelope (protocol 1.0/3.x never has one, a block modified after
+	// it was read does not match its envelope anymore) is marshaled, so clear the trailer for
+	// the duration of the marshal. The block is not shared yet, the push to the block stream
+	// happens after the store.
+	if trailer := block.Trailer; trailer != nil {
+		block.Trailer = nil
+		defer func() { block.Trailer = trailer }()
+	}
+
 	pipeRead, pipeWrite := io.Pipe()
 
 	// We are in a pipe context and `a.blockWriterFactory.New(pipeWrite)` writes some bytes to the writer when called.
@@ -122,4 +136,48 @@ func (a *Archiver) StoreBlock(ctx context.Context, block *pbbstream.Block) error
 	}
 
 	return nil
+}
+
+// StoreBlockEnvelope stores the block like [Archiver.StoreBlock] but from the envelope it
+// was decoded from, without marshaling it again: dbin header, 4 bytes length, then the
+// envelope bytes minus the timings trailer. That is one slice when the trailer is last (the
+// canonical order) and two otherwise. The file is byte identical to what StoreBlock writes
+// for the same block without timings.
+//
+// The envelope must still describe the block (the caller falls back to StoreBlock otherwise).
+func (a *Archiver) StoreBlockEnvelope(ctx context.Context, block *pbbstream.Block, envelope *consoleline.Envelope) error {
+	if block.Number < a.startBlock {
+		a.logger.Debug("skipping block below start_block", zap.Uint64("block_num", block.Number), zap.Uint64("start_block", a.startBlock))
+		return nil
+	}
+	if block.PartialIndex != 0 {
+		// never write partialIndex to oneblocks
+		return nil
+	}
+
+	reader, err := oneBlockFileReader(block.Payload.TypeUrl, envelope)
+	if err != nil {
+		return err
+	}
+
+	return a.localOneBlocksStore.WriteObject(ctx, bstream.BlockFileNameWithSuffix(block, a.oneblockSuffix), reader)
+}
+
+// oneBlockFileReader reads a one-block file (dbin header, length prefixed message) whose
+// message is the envelope bytes without its trailer, all segments alias the envelope.
+func oneBlockFileReader(typeURL string, envelope *consoleline.Envelope) (io.Reader, error) {
+	head, tail := envelope.Trailer.Without(envelope.Bytes)
+
+	// Same bytes as dbin.Writer.WriteHeader and WriteMessage, through the library
+	prefix := &bytes.Buffer{}
+	if err := dbin.NewWriter(prefix).WriteHeader(typeURL); err != nil {
+		return nil, fmt.Errorf("write file header: %w", err)
+	}
+	prefix.Write(binary.BigEndian.AppendUint32(nil, uint32(len(head)+len(tail))))
+
+	if len(tail) == 0 {
+		return io.MultiReader(prefix, bytes.NewReader(head)), nil
+	}
+
+	return io.MultiReader(prefix, bytes.NewReader(head), bytes.NewReader(tail)), nil
 }
