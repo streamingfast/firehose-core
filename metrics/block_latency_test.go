@@ -25,6 +25,10 @@ func TestBlockLatency(t *testing.T) {
 
 	assert.Equal(t, 1, testutil.CollectAndCount(blockStageDuration, "firehose_block_stage_duration_seconds"))
 	assert.Equal(t, 2, testutil.CollectAndCount(blockAge, "firehose_block_age_seconds"))
+	d = latency.ObserveFirstSeenToReader(now, now.Add(30*time.Millisecond))
+	assert.Equal(t, 30*time.Millisecond, d)
+	assert.Equal(t, 1, testutil.CollectAndCount(blockFirstSeenToReader, "firehose_block_first_seen_to_reader_seconds"))
+
 	assert.Equal(t, 1, testutil.CollectAndCount(blockNodeToReader, "firehose_block_node_to_reader_seconds"))
 
 	// Only component and stage/checkpoint labels

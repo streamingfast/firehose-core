@@ -709,14 +709,26 @@ func (p *MindReaderPlugin) LastSeenBlock() bstream.BlockRef {
 	return p.lastSeenBlock
 }
 
-// observeNodeToReader records the node to reader leg, received_at minus the emitted_at set
-// by the tracer, only when the tracer set it.
+// observeNodeToReader records the node to reader legs from the timings set by the tracer, each
+// one only when its timestamps are present: received_at minus emitted_at, received_at minus
+// first_seen_at and the node intake delay (first_seen_at to started_at).
 func (p *MindReaderPlugin) observeNodeToReader(block *pbbstream.Block, receivedAt time.Time) {
 	timings := block.GetTrailer().GetTimings()
-	if timings.GetEmittedAt() == nil {
-		return
+
+	if timings.GetEmittedAt() != nil {
+		d := latency.ObserveNodeToReader(timings.GetEmittedAt().AsTime(), receivedAt)
+		p.zlogger.Debug("block node to reader", zap.Uint64("block_num", block.Number), zap.Duration("duration", d))
 	}
 
-	d := latency.ObserveNodeToReader(timings.GetEmittedAt().AsTime(), receivedAt)
-	p.zlogger.Debug("block node to reader", zap.Uint64("block_num", block.Number), zap.Duration("duration", d))
+	if timings.GetFirstSeenAt() != nil {
+		firstSeenAt := timings.GetFirstSeenAt().AsTime()
+		d := latency.ObserveFirstSeenToReader(firstSeenAt, receivedAt)
+		p.zlogger.Debug("block first seen to reader", zap.Uint64("block_num", block.Number), zap.Duration("duration", d))
+
+		if timings.GetStartedAt() != nil {
+			intake := timings.GetStartedAt().AsTime().Sub(firstSeenAt)
+			latency.ObserveStage(fcmetrics.StageNodeIntake, intake)
+			p.zlogger.Debug("block node intake", zap.Uint64("block_num", block.Number), zap.Duration("duration", intake))
+		}
+	}
 }
