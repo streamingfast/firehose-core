@@ -226,3 +226,55 @@ func TestConsoleReader_Blocks4FromNodeProcess(t *testing.T) {
 		})
 	}
 }
+
+func TestConsoleReader_Block4ReceivedAt(t *testing.T) {
+	reader := newConsoleReader(nil, zlogTest, tracerTest)
+	_, err := reader.readLine("FIRE INIT 4.0 {}")
+	require.NoError(t, err)
+
+	tests := []struct {
+		name  string
+		block *pbbstream.Block
+	}{
+		{name: "tracer timings", block: testBlock4(10, "type.googleapis.com/sf.test.Block", []byte("p"))},
+		{name: "no trailer", block: func() *pbbstream.Block {
+			b := testBlock4(11, "type.googleapis.com/sf.test.Block", []byte("p"))
+			b.Trailer = nil
+			return b
+		}()},
+		{name: "trailer without timings", block: func() *pbbstream.Block {
+			b := testBlock4(12, "type.googleapis.com/sf.test.Block", []byte("p"))
+			b.Trailer = &pbbstream.BlockTrailer{}
+			return b
+		}()},
+	}
+
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			env := envelope4(t, test.block)
+			receivedAt := time.Now()
+
+			lines := make(chan consoleline.Line, 1)
+			lines <- consoleline.Line{Block: &consoleline.Block{Header: fmt.Sprint(len(env)), Payload: env, ReceivedAt: receivedAt}}
+			reader.ReadLines(lines)
+
+			block, envelope, err := reader.ReadBlockEnvelope()
+			require.NoError(t, err)
+
+			// Set in memory, in the received block only
+			require.NotNil(t, block.Trailer.GetTimings().GetReceivedAt())
+			assert.True(t, block.Trailer.Timings.ReceivedAt.AsTime().Equal(receivedAt))
+			assert.Equal(t, receivedAt, envelope.ReceivedAt)
+
+			// Tracer timings are kept
+			assert.Equal(t, test.block.GetTrailer().GetTimings().GetStartedAt().AsTime(), block.Trailer.Timings.GetStartedAt().AsTime())
+
+			// The envelope bytes are untouched, they never carry received_at
+			untouched := &pbbstream.Block{}
+			_, err = untouched.UnmarshalCopy(envelope.Bytes)
+			require.NoError(t, err)
+			assert.Nil(t, untouched.GetTrailer().GetTimings().GetReceivedAt())
+			assert.Equal(t, env, envelope.Bytes)
+		})
+	}
+}

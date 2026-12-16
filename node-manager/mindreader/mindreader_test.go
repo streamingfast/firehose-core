@@ -28,7 +28,7 @@ func TestMindReaderPlugin_LegacyPrefix_ReadFlow(t *testing.T) {
 func testMindReaderPluginReadFlow(t *testing.T, prefix string) {
 	numOfLines := 1
 	lines := make(chan string, numOfLines)
-	blocks := make(chan *pbbstream.Block, numOfLines)
+	blocks := make(chan *readBlock, numOfLines)
 
 	mindReader := &MindReaderPlugin{
 		Shutter:       shutter.New(),
@@ -48,7 +48,7 @@ func testMindReaderPluginReadFlow(t *testing.T, prefix string) {
 	mindReader.LogLine(prefix + ` {"id":"00000001a"}`)
 	select {
 	case b := <-blocks:
-		require.Equal(t, uint64(01), b.Number)
+		require.Equal(t, uint64(01), b.block.Number)
 	case <-time.After(time.Second):
 		t.Error("too long")
 	}
@@ -60,7 +60,7 @@ func testMindReaderPluginReadFlow(t *testing.T, prefix string) {
 func TestMindReaderPlugin_StopAtBlockNumReached(t *testing.T) {
 	numOfLines := 2
 	lines := make(chan string, numOfLines)
-	blocks := make(chan *pbbstream.Block, numOfLines)
+	blocks := make(chan *readBlock, numOfLines)
 	done := make(chan interface{})
 
 	mindReader := &MindReaderPlugin{
