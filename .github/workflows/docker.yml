@@ -123,6 +123,7 @@ jobs:
           dockerhub-user: ${{ secrets.DOCKER_SCOUT_USER }}
           dockerhub-password: ${{ secrets.DOCKER_SCOUT_PASSWORD }}
           github-token: ${{ secrets.PR_COMMENTER }}
+          vex-location: .github/vex/
           # Paths that affect the image contents, keep in sync with the Dockerfile COPY/ADD sources
           scan-paths: |
             ^Dockerfile
