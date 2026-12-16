@@ -110,8 +110,7 @@ func BuildFilter(opts QueryOptions) string {
 		messageFilter = ""
 	}
 
-	filter := fmt.Sprintf(`resource.type="k8s_container"
-%s%s
+	filter := fmt.Sprintf(`%s%s
 timestamp >= "%s"
 timestamp <= "%s"`,
 		subjectFilter,
@@ -123,7 +122,7 @@ timestamp <= "%s"`,
 	// Add namespace filter if specified
 	if opts.Namespace != "" {
 		filter += fmt.Sprintf(`
-resource.labels.namespace_name="%s"`, escapeFilterValue(opts.Namespace))
+(labels.namespace_name="%[1]s" OR resource.labels.namespace_name="%[1]s")`, escapeFilterValue(opts.Namespace))
 	}
 
 	return filter
@@ -224,14 +223,21 @@ func (b *GCPBackend) parseEntry(entry *logging.Entry) LogEntry {
 	return le
 }
 
-// resourceLabels extracts the GCP-specific resource envelope labels
+// resourceLabels extracts the namespace, cluster and pod of an entry. GKE
+// workloads carry them in the resource envelope labels, workloads running
+// outside of GKE (e.g. OVH) carry them in the entry labels instead.
 func resourceLabels(entry *logging.Entry) (namespace, cluster, pod string) {
-	if entry.Resource == nil || entry.Resource.Labels == nil {
-		return "", "", ""
+	label := func(key string) string {
+		if entry.Resource != nil {
+			if value := entry.Resource.Labels[key]; value != "" {
+				return value
+			}
+		}
+
+		return entry.Labels[key]
 	}
 
-	labels := entry.Resource.Labels
-	return labels["namespace_name"], labels["cluster_name"], labels["pod_name"]
+	return label("namespace_name"), label("cluster_name"), label("pod_name")
 }
 
 // severityString renders a Cloud Logging severity, mapping the "no severity
