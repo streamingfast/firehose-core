@@ -6,6 +6,7 @@ import (
 	"os"
 	"testing"
 
+	"github.com/klauspost/compress/s2"
 	"github.com/klauspost/compress/zstd"
 	"github.com/pierrec/lz4/v4"
 )
@@ -14,7 +15,8 @@ func BenchmarkCompress(b *testing.B) {
 	for _, f := range []string{"/tmp/solana_head.pb", "/tmp/base_head.pb"} {
 		data, err := os.ReadFile(f)
 		if err != nil {
-			b.Skip(err)
+			b.Logf("skipping %s: %s", f, err)
+			continue
 		}
 		name := f[5:]
 		for _, lvl := range []zstd.EncoderLevel{zstd.SpeedFastest, zstd.SpeedDefault} {
@@ -33,6 +35,27 @@ func BenchmarkCompress(b *testing.B) {
 				dst := make([]byte, 0, len(data))
 				for b.Loop() {
 					dst, _ = dec.DecodeAll(comp, dst[:0])
+				}
+			})
+		}
+		for _, c := range []struct {
+			name   string
+			encode func(dst, src []byte) []byte
+		}{{"s2", s2.Encode}, {"s2-better", s2.EncodeBetter}} {
+			encode := func(dst []byte) []byte { return c.encode(dst, data) }
+			comp := encode(nil)
+			b.Run(fmt.Sprintf("%s/%s/compress(ratio=%.1f)", name, c.name, float64(len(data))/float64(len(comp))), func(b *testing.B) {
+				b.SetBytes(int64(len(data)))
+				dst := make([]byte, s2.MaxEncodedLen(len(data)))
+				for b.Loop() {
+					encode(dst)
+				}
+			})
+			b.Run(fmt.Sprintf("%s/%s/decompress", name, c.name), func(b *testing.B) {
+				b.SetBytes(int64(len(data)))
+				dst := make([]byte, len(data))
+				for b.Loop() {
+					_, _ = s2.Decode(dst, comp)
 				}
 			})
 		}

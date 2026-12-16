@@ -209,7 +209,7 @@ grep "mindreader stats" <reader log> | tail -50   # trust store_block/push_block
 
 ```bash
 go test ./node-manager/consoleline -run xxx -bench 'Splitter|Base64|Transport|PipeToSplitter' -benchtime 10x
-go test ./benchmarks -run xxx -bench 'ReadBlock|Envelope|Compress' -benchtime 20x   # Compress needs /tmp/{solana,base}_head.pb
+go test ./benchmarks -run xxx -bench 'ReadBlock|Envelope|Compress' -benchtime 20x   # Compress needs /tmp/{solana,base}_head.pb; see benchmarks/REPORT.md
 go test ./node-manager/mindreader -run xxx -bench 'StoreBlock|PushLocalFile' -benchtime 10x
 go test ./node-manager/mindreader -run TestUploadPassSlowObject -v
 BENCH_E2E=1 go test ./benchmarks -run TestE2EReaderLatency -v                         # synthetic sizes
