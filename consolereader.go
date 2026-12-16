@@ -354,6 +354,12 @@ func (r *ConsoleReader) readInit4(protocolInit string) error {
 
 	r.readerProtocolVersion = consoleline.ProtocolVersion4
 	r.init4 = init
+
+	// The block type is only known with the first block of a 4.0 stream, the stats recorder is
+	// created then (see buildBlock4).
+	if previous := r.stats.Swap(nil); previous != nil {
+		previous.stop()
+	}
 	r.readPartialBlockIndex = false
 	r.lastTypeURL = ""
 
@@ -553,6 +559,8 @@ func (r *ConsoleReader) readBlock4Line(line string) (*pbbstream.Block, error) {
 // receivedAt is when the full block was received, it is set in memory as the received_at
 // timing of the block (never written by the tracer, and not part of the envelope bytes).
 func (r *ConsoleReader) buildBlock4(envelope []byte, receivedAt time.Time) (*pbbstream.Block, error) {
+	defer observeParseTime(time.Now())
+
 	block := &pbbstream.Block{}
 	trailer, err := block.UnmarshalZeroCopy(envelope)
 	if err != nil {
@@ -571,6 +579,16 @@ func (r *ConsoleReader) buildBlock4(envelope []byte, receivedAt time.Time) (*pbb
 		}
 		r.lastTypeURL = typeURL
 		r.protoMessageType = typeURL
+
+		// Per block type element and quantity stats, same as the 3.x INIT does
+		blockType := strings.TrimPrefix(typeURL, "type.googleapis.com/")
+		if previous := r.stats.Swap(newBlockStatsRecorder(r.logger, blockType)); previous != nil {
+			previous.stop()
+		}
+	}
+
+	if stats := r.stats.Load(); stats != nil {
+		stats.record(block.Payload.Value, block.PartialIndex != 0)
 	}
 
 	ConsoleReaderBlockReadCount.Inc()

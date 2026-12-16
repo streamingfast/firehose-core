@@ -11,6 +11,8 @@ import (
 	"time"
 	"unsafe"
 
+	"github.com/prometheus/client_golang/prometheus"
+	dto "github.com/prometheus/client_model/go"
 	pbbstream "github.com/streamingfast/bstream/pb/sf/bstream/v1"
 	"github.com/streamingfast/firehose-core/node-manager/consoleline"
 	"github.com/streamingfast/firehose-core/node-manager/superviser"
@@ -277,4 +279,42 @@ func TestConsoleReader_Block4ReceivedAt(t *testing.T) {
 			assert.Equal(t, env, envelope.Bytes)
 		})
 	}
+}
+
+func histogramCount(t *testing.T, collector prometheus.Collector) uint64 {
+	t.Helper()
+
+	ch := make(chan prometheus.Metric, 8)
+	collector.Collect(ch)
+	close(ch)
+
+	var count uint64
+	for metric := range ch {
+		out := &dto.Metric{}
+		require.NoError(t, metric.Write(out))
+		count += out.GetHistogram().GetSampleCount()
+	}
+	return count
+}
+
+// The per block size and parse duration metrics of the 3.x path also cover the 4.0 path
+func TestConsoleReader_Block4Stats(t *testing.T) {
+	reader := newConsoleReader(nil, zlogTest, tracerTest)
+	_, err := reader.readLine("FIRE INIT 4.0 {}")
+	require.NoError(t, err)
+
+	sizes, partials, parses := histogramCount(t, BlockSizeBytes), histogramCount(t, PartialBlockSizeBytes), histogramCount(t, BlockParseDurationSeconds)
+
+	full := testBlock4(10, "type.googleapis.com/sf.test.Block", bytes.Repeat([]byte("p"), 100))
+	partial := testBlock4(11, "type.googleapis.com/sf.test.Block", []byte("partial"))
+	partial.PartialIndex = 1
+
+	for _, block := range []*pbbstream.Block{full, partial} {
+		_, err := reader.readDecodedBlock(&consoleline.Block{Payload: envelope4(t, block)})
+		require.NoError(t, err)
+	}
+
+	assert.Equal(t, sizes+1, histogramCount(t, BlockSizeBytes))
+	assert.Equal(t, partials+1, histogramCount(t, PartialBlockSizeBytes))
+	assert.Equal(t, parses+2, histogramCount(t, BlockParseDurationSeconds))
 }
