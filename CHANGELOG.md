@@ -46,6 +46,10 @@ If you were at `firehose-core` version `1.0.0` and are bumping to `1.1.0`, you s
 
 - Fix a race in the block hub (relayer, firehose, substreams tier1) where streams joining at the same time could overwrite each other's subscription. A stream that lost its subscription got the blocks the hub already held and then no live blocks and no error, so it stayed connected and silent until restarted (bump `github.com/streamingfast/bstream`, streamingfast/bstream#97).
 
+### Security
+
+- Bump `golang.org/x/net` to `v0.64.0` and the Go version of the Docker image and release workflow to `1.27.5`, fixing the high severity vulnerabilities (CVE-2026-97044, CVE-2026-97047, CVE-2026-97048, CVE-2026-97050) reported by the image scan.
+
 ## v1.22.1
 
 ### Changed
