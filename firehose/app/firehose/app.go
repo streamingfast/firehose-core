@@ -163,8 +163,11 @@ func (a *App) Run() error {
 			maxKeptFinalBlocks = ssapp.HubMaxKeptFinalBlocks(bstream.DefaultMergedBlocksBundleSize)
 		}
 
+		hub.Metrics.Register()
+
 		hubOptions := []hub.Option{
 			hub.WithLogger(a.logger),
+			hub.WithName("firehose"),
 			hub.WithMaxConsecutiveUnlinkableBlocks(maxConsecutiveUnlinkableBlocks),
 			hub.WithMergedBlocksStore(mergedBlocksStore, bstream.DefaultMergedBlocksBundleSize, maxKeptFinalBlocks),
 		}

@@ -1,0 +1,26 @@
+{
+  "@context": "https://openvex.dev/ns/v0.2.0",
+  "@id": "https://github.com/streamingfast/firehose-core/.github/vex/image-scan.openvex.json",
+  "author": "StreamingFast <noreply@streamingfast.io>",
+  "timestamp": "2026-12-16T21:30:00Z",
+  "version": 1,
+  "statements": [
+    {
+      "vulnerability": {
+        "name": "CVE-2026-150246"
+      },
+      "products": [
+        {
+          "@id": "pkg:oci/streamingfast/firehose-core?repository_url=ghcr.io"
+        },
+        {
+          "@id": "pkg:oci/streamingfast/firehose-core"
+        }
+      ],
+      "status": "not_affected",
+      "justification": "vulnerable_code_not_in_execute_path",
+      "impact_statement": "Risk accepted in the pull request adding this statement (streamingfast/firehose-core#382). shadow 1:4.13+dfsg1-4ubuntu3.2 of the ubuntu:24.04 base image, no fix released yet. The image runs firecore as its entrypoint and no user management tool of shadow is used at runtime. Remove when Ubuntu ships the fix, expected within days.",
+      "timestamp": "2026-12-16T21:30:00Z"
+    }
+  ]
+}

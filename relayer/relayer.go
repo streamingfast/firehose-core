@@ -86,11 +86,13 @@ func NewRelayer(
 		forkable.WithFinalizedBlockNumMetric(metrics.FinalizedBlockNumber),
 	}
 
+	hub.Metrics.Register()
+
 	forkableHub := hub.NewForkableHubWithOptions(
 		r.liveSourceFactory,
 		10,
 		oneBlocksStore,
-		[]hub.Option{hub.WithMaxConsecutiveUnlinkableBlocks(5), hub.WithLogger(zlog)},
+		[]hub.Option{hub.WithMaxConsecutiveUnlinkableBlocks(5), hub.WithLogger(zlog), hub.WithName("relayer")},
 		options...,
 	)
 
