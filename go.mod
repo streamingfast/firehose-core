@@ -33,7 +33,7 @@ require (
 	github.com/spf13/cobra v1.10.2
 	github.com/spf13/pflag v1.1.0
 	github.com/spf13/viper v1.21.0
-	github.com/streamingfast/bstream v0.0.2-0.20261216165925-2935f9ac4134
+	github.com/streamingfast/bstream v0.0.2-0.20261216181359-759f172b3e02
 	github.com/streamingfast/cli v0.0.4-0.20250815192146-d8a233ec3d0b
 	github.com/streamingfast/dauth v0.0.0-20261104193507-69230e98d89e
 	github.com/streamingfast/dbin v0.9.1-0.20231117225723-59790c798e2c
@@ -326,6 +326,3 @@ replace (
 	github.com/jhump/protoreflect => github.com/streamingfast/protoreflect v0.0.0-20231205191344-4b629d20ce8d
 	github.com/tetratelabs/wazero => github.com/streamingfast/wazero v0.0.0-20241202185309-91287c3640ed
 )
-
-// TEMPORARY: bstream BlockTimings.first_seen_at, swap for a released bstream version before merge.
-replace github.com/streamingfast/bstream => ../../../bstream/.worktrees/feature-bstream-add-blocktimings-first_seen_at-bstream

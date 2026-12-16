@@ -19,73 +19,6 @@ import (
 	"google.golang.org/protobuf/types/known/timestamppb"
 )
 
-const testTypeURL = "type.googleapis.com/sf.test.type.v1.Block"
-
-func newTimedBlock(num uint64, payload []byte) *pbbstream.Block {
-	return &pbbstream.Block{
-		Number:    num,
-		Id:        fmt.Sprintf("h%d", num),
-		ParentId:  fmt.Sprintf("h%d", num-1),
-		ParentNum: num - 1,
-		Timestamp: timestamppb.New(time.Unix(1700000000, int64(num))),
-		LibNum:    num - 5,
-		Payload:   &anypb.Any{TypeUrl: testTypeURL, Value: payload},
-		Trailer: &pbbstream.BlockTrailer{Timings: &pbbstream.BlockTimings{
-			StartedAt: timestamppb.New(time.Unix(1700000000, 1)),
-			EmittedAt: timestamppb.New(time.Unix(1700000000, 2)),
-		}},
-	}
-}
-
-// envelopeOf marshals the block as a tracer would and decodes it back like the console reader.
-// With trailerFirst, the timings trailer is moved in front of every other field (not canonical).
-func envelopeOf(t testing.TB, block *pbbstream.Block, trailerFirst bool) (*pbbstream.Block, *consoleline.Envelope) {
-	t.Helper()
-
-	data, err := proto.Marshal(block)
-	require.NoError(t, err)
-
-	if trailerFirst {
-		withoutTrailer := proto.Clone(block).(*pbbstream.Block)
-		withoutTrailer.Trailer = nil
-		rest, err := proto.Marshal(withoutTrailer)
-		require.NoError(t, err)
-
-		trailer, err := proto.Marshal(block.Trailer)
-		require.NoError(t, err)
-
-		data = protowire.AppendTag(nil, 30, protowire.BytesType)
-		data = protowire.AppendBytes(data, trailer)
-		data = append(data, rest...)
-	}
-
-	decoded := &pbbstream.Block{}
-	trailerRange, err := decoded.UnmarshalZeroCopy(data)
-	require.NoError(t, err)
-
-	return decoded, &consoleline.Envelope{Bytes: data, Trailer: trailerRange}
-}
-
-func newTestArchiver(store dstore.Store) *Archiver {
-	return NewArchiver(1, "test", store, dstore.NewMockStore(nil), testLogger, testTracer)
-}
-
-// expectedOneBlockFile is the file the existing marshaling path (bstream's dbin writer) writes
-// for the block with its timings cleared.
-func expectedOneBlockFile(t testing.TB, block *pbbstream.Block) []byte {
-	t.Helper()
-
-	cleared := proto.Clone(block).(*pbbstream.Block)
-	cleared.Trailer = nil
-
-	out := &bytes.Buffer{}
-	writer, err := bstream.NewDBinBlockWriter(out)
-	require.NoError(t, err)
-	require.NoError(t, writer.Write(cleared))
-
-	return out.Bytes()
-}
-
 func TestArchiver_StoreBlockEnvelope_ByteIdentical(t *testing.T) {
 	tests := []struct {
 		name         string
@@ -194,4 +127,71 @@ func BenchmarkArchiver_Store(b *testing.B) {
 			})
 		}
 	}
+}
+
+const testTypeURL = "type.googleapis.com/sf.test.type.v1.Block"
+
+func newTimedBlock(num uint64, payload []byte) *pbbstream.Block {
+	return &pbbstream.Block{
+		Number:    num,
+		Id:        fmt.Sprintf("h%d", num),
+		ParentId:  fmt.Sprintf("h%d", num-1),
+		ParentNum: num - 1,
+		Timestamp: timestamppb.New(time.Unix(1700000000, int64(num))),
+		LibNum:    num - 5,
+		Payload:   &anypb.Any{TypeUrl: testTypeURL, Value: payload},
+		Trailer: &pbbstream.BlockTrailer{Timings: &pbbstream.BlockTimings{
+			StartedAt: timestamppb.New(time.Unix(1700000000, 1)),
+			EmittedAt: timestamppb.New(time.Unix(1700000000, 2)),
+		}},
+	}
+}
+
+// envelopeOf marshals the block as a tracer would and decodes it back like the console reader.
+// With trailerFirst, the timings trailer is moved in front of every other field (not canonical).
+func envelopeOf(t testing.TB, block *pbbstream.Block, trailerFirst bool) (*pbbstream.Block, *consoleline.Envelope) {
+	t.Helper()
+
+	data, err := proto.Marshal(block)
+	require.NoError(t, err)
+
+	if trailerFirst {
+		withoutTrailer := proto.Clone(block).(*pbbstream.Block)
+		withoutTrailer.Trailer = nil
+		rest, err := proto.Marshal(withoutTrailer)
+		require.NoError(t, err)
+
+		trailer, err := proto.Marshal(block.Trailer)
+		require.NoError(t, err)
+
+		data = protowire.AppendTag(nil, 30, protowire.BytesType)
+		data = protowire.AppendBytes(data, trailer)
+		data = append(data, rest...)
+	}
+
+	decoded := &pbbstream.Block{}
+	trailerRange, err := decoded.UnmarshalZeroCopy(data)
+	require.NoError(t, err)
+
+	return decoded, &consoleline.Envelope{Bytes: data, Trailer: trailerRange}
+}
+
+func newTestArchiver(store dstore.Store) *Archiver {
+	return NewArchiver(1, "test", store, dstore.NewMockStore(nil), testLogger, testTracer)
+}
+
+// expectedOneBlockFile is the file the existing marshaling path (bstream's dbin writer) writes
+// for the block with its timings cleared.
+func expectedOneBlockFile(t testing.TB, block *pbbstream.Block) []byte {
+	t.Helper()
+
+	cleared := proto.Clone(block).(*pbbstream.Block)
+	cleared.Trailer = nil
+
+	out := &bytes.Buffer{}
+	writer, err := bstream.NewDBinBlockWriter(out)
+	require.NoError(t, err)
+	require.NoError(t, writer.Write(cleared))
+
+	return out.Bytes()
 }
