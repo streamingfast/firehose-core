@@ -8,9 +8,7 @@ import (
 	"strings"
 
 	"github.com/emmansun/base64"
-	"github.com/streamingfast/bstream"
 	pbbstream "github.com/streamingfast/bstream/pb/sf/bstream/v1"
-	"go.uber.org/zap/zapcore"
 	"google.golang.org/protobuf/encoding/protojson"
 )
 
@@ -21,28 +19,6 @@ const ProtocolVersion4 = "4.0"
 type Init struct {
 	// Proto is the declaration as sent by the node, validated.
 	Proto *pbbstream.ProtocolInit
-}
-
-// MarshalLogObject implements zapcore.ObjectMarshaler, logging the whole declaration.
-func (i *Init) MarshalLogObject(encoder zapcore.ObjectEncoder) error {
-	features := i.Proto.GetFeatures()
-
-	transport := "inline"
-	if fd, ok := features.GetTransport().(*pbbstream.Features_Fd); ok {
-		transport = fmt.Sprintf("fd(%d)", fd.Fd.GetNumber())
-	}
-
-	encoder.AddString("transport", transport)
-	encoder.AddString("encoding", features.GetEncoding().String())
-	encoder.AddString("compression", features.GetCompression().String())
-	encoder.AddString("checksum", features.GetChecksum().String())
-
-	if node := i.Proto.GetInfo().GetNode(); node != nil {
-		encoder.AddString("node_name", node.GetName())
-		encoder.AddString("node_version", node.GetVersion())
-	}
-
-	return nil
 }
 
 // ParseInit parses what follows "FIRE INIT 4.0 " in a protocol 4.0 "FIRE INIT" line, a
@@ -81,7 +57,7 @@ func ParseInit(text string) (*Init, error) {
 		}
 	}
 
-	if err := bstream.ValidateProtocolInit(init); err != nil {
+	if err := init.Validate(); err != nil {
 		return nil, fmt.Errorf("invalid protocol init: %w", err)
 	}
 

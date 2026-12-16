@@ -39,7 +39,7 @@ func testBlock4(num uint64, typeURL string, payload []byte) *pbbstream.Block {
 		Timestamp: timestamppb.New(time.Unix(1700000000, int64(num))),
 		LibNum:    num - 5,
 		Payload:   &anypb.Any{TypeUrl: typeURL, Value: payload},
-		Timings:   &pbbstream.BlockTimings{StartedAt: timestamppb.New(time.Unix(1700000000, 1))},
+		Trailer:   &pbbstream.BlockTrailer{Timings: &pbbstream.BlockTimings{StartedAt: timestamppb.New(time.Unix(1700000000, 1))}},
 	}
 }
 
@@ -51,7 +51,7 @@ func TestConsoleReader_Init4(t *testing.T) {
 	}{
 		{name: "defaults", line: "4.0 {}"},
 		{name: "node info", line: `4.0 {"info":{"node":{"name":"geth","version":"1.10.17-fh+hotfix (deadbeef)"}}}`},
-		{name: "unknown info field", line: `4.0 {"info":{"later":{"a":1},"node":{"name":"geth"}}}`},
+		{name: "unknown info field", line: `4.0 {"info":{"later":{"a":1},"node":{"name":"geth","version":"1"}}}`},
 		{name: "binary not supported yet", line: `4.0 {"features":{"encoding":"BINARY"}}`, expectErr: "encoding BINARY"},
 		{name: "unknown features field", line: `4.0 {"features":{"later":1}}`, expectErr: "unknown field"},
 		{name: "unknown enum", line: `4.0 {"features":{"encoding":"CBOR"}}`, expectErr: "CBOR"},
@@ -109,7 +109,7 @@ func TestConsoleReader_Block4Decoded(t *testing.T) {
 	partial := testBlock4(11, "type.googleapis.com/sf.test.Block", []byte("partial"))
 	partial.PartialIndex = 2
 	partial.LastPartial = true
-	partial.Timings = nil
+	partial.Trailer = nil
 
 	t.Run("zero copy and envelope", func(t *testing.T) {
 		env := envelope4(t, testBlock4(10, "type.googleapis.com/sf.test.Block", bytes.Repeat([]byte("p"), 1000)))
@@ -128,7 +128,7 @@ func TestConsoleReader_Block4Decoded(t *testing.T) {
 
 		head, tail := envelope.Trailer.Without(envelope.Bytes)
 		withoutTimings := proto.Clone(block).(*pbbstream.Block)
-		withoutTimings.Timings = nil
+		withoutTimings.Trailer = nil
 		expected, err := proto.MarshalOptions{Deterministic: true}.Marshal(withoutTimings)
 		require.NoError(t, err)
 		assert.Equal(t, expected, append(append([]byte{}, head...), tail...))

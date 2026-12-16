@@ -13,6 +13,7 @@ import (
 
 	"github.com/emmansun/base64" // benchmarked 2.4x faster than standard encoding/base64
 	"github.com/streamingfast/bstream"
+	"github.com/streamingfast/bstream/iox"
 	pbbstream "github.com/streamingfast/bstream/pb/sf/bstream/v1"
 	"github.com/streamingfast/dmetrics"
 	"github.com/streamingfast/firehose-core/node-manager/consoleline"
@@ -98,10 +99,10 @@ type ParsingStats struct {
 // Bytes is the serialized envelope (a pbbstream.Block) exactly as received. The payload of
 // the block returned along with it aliases Bytes, so Bytes is read only and must outlive
 // the block. Trailer is the byte range of the timings trailer (field 30) in Bytes, zero when
-// absent, see [bstream.ByteRange.Without] to write Bytes without it.
+// absent, see [iox.ByteRange.Without] to write Bytes without it.
 type BlockEnvelope struct {
 	Bytes   []byte
-	Trailer bstream.ByteRange
+	Trailer iox.ByteRange
 }
 
 type ConsoleReader struct {
@@ -366,7 +367,7 @@ func (r *ConsoleReader) readInit4(protocolInit string) error {
 	r.readPartialBlockIndex = false
 	r.lastTypeURL = ""
 
-	r.logger.Info("console reader protocol version init", zap.String("version", r.readerProtocolVersion), zap.Object("init", init))
+	r.logger.Info("console reader protocol version init", zap.String("version", r.readerProtocolVersion), zap.Object("init", init.Proto))
 	return nil
 }
 
@@ -561,12 +562,12 @@ func (r *ConsoleReader) readBlock4Line(line string) (*pbbstream.Block, error) {
 // buildBlock4 decodes the envelope of a protocol 4.0 block without copying its payload.
 func (r *ConsoleReader) buildBlock4(envelope []byte) (*pbbstream.Block, error) {
 	block := &pbbstream.Block{}
-	trailer, err := bstream.UnmarshalBlockZeroCopy(envelope, block)
+	trailer, err := block.UnmarshalZeroCopy(envelope)
 	if err != nil {
 		return nil, fmt.Errorf("decoding block envelope: %w", err)
 	}
 
-	if err := bstream.ValidateBlock(block); err != nil {
+	if err := block.Validate(); err != nil {
 		return nil, fmt.Errorf("invalid block envelope: %w", err)
 	}
 

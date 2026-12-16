@@ -92,7 +92,7 @@ func BenchmarkSplitterProtocols(b *testing.B) {
 			Number: 21000000, Id: "0xaa", ParentId: "0xbb", ParentNum: 20999999, LibNum: 20999900,
 			Timestamp: timestamppb.Now(),
 			Payload:   &anypb.Any{TypeUrl: "type.googleapis.com/sf.test.Block", Value: payload},
-			Timings:   &pbbstream.BlockTimings{StartedAt: timestamppb.Now()},
+			Trailer:   &pbbstream.BlockTrailer{Timings: &pbbstream.BlockTimings{StartedAt: timestamppb.Now()}},
 		})
 		if err != nil {
 			b.Fatal(err)

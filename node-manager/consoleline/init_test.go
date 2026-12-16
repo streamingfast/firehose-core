@@ -19,7 +19,7 @@ func TestParseInit(t *testing.T) {
 		{name: "node info", input: `{"info":{"node":{"name":"geth","version":"1.10.17-fh+hotfix (deadbeef)"}}}`, node: "geth"},
 		{name: "binary not supported yet", input: `{"features":{"encoding":"BINARY"}}`, expectErr: "encoding BINARY"},
 		{name: "explicit inline", input: `{"features":{"inline":{}}}`},
-		{name: "unknown field in info is fine", input: `{"info":{"future":1,"node":{"name":"x","other":true}}}`, node: "x"},
+		{name: "unknown field in info is fine", input: `{"info":{"future":1,"node":{"name":"x","version":"1","other":true}}}`, node: "x"},
 
 		{name: "not json", input: `geth 1.0`, expectErr: "not a valid JSON object"},
 		{name: "unknown field in features", input: `{"features":{"future":true}}`, expectErr: "unknown field"},
@@ -28,6 +28,7 @@ func TestParseInit(t *testing.T) {
 		{name: "unknown oneof member", input: `{"features":{"unix_socket":{"path":"/x"}}}`, expectErr: "unknown field"},
 		{name: "unknown top level field", input: `{"extra":1}`, expectErr: `unknown protocol init field "extra"`},
 		{name: "node without name", input: `{"info":{"node":{"version":"1"}}}`, expectErr: "info.node: name is required"},
+		{name: "node without version", input: `{"info":{"node":{"name":"x"}}}`, expectErr: "version"},
 		{name: "fd transport", input: `{"features":{"fd":{"number":3}}}`, expectErr: "fd 3"},
 		{name: "fd without number", input: `{"features":{"fd":{}}}`, expectErr: "features.fd"},
 		{name: "compression", input: `{"features":{"compression":"S2"}}`, expectErr: "compression S2"},

@@ -27,7 +27,7 @@ func testEnvelope(t *testing.T, num uint64, payload []byte) []byte {
 		Timestamp: timestamppb.New(timestamppb.Now().AsTime()),
 		LibNum:    num - 5,
 		Payload:   &anypb.Any{TypeUrl: "type.googleapis.com/sf.test.Block", Value: payload},
-		Timings:   &pbbstream.BlockTimings{StartedAt: timestamppb.Now()},
+		Trailer:   &pbbstream.BlockTrailer{Timings: &pbbstream.BlockTimings{StartedAt: timestamppb.Now()}},
 	})
 	require.NoError(t, err)
 	return envelope
@@ -62,7 +62,7 @@ func TestSplitter4_TextRoundTrip(t *testing.T) {
 	r := rand.New(rand.NewSource(1))
 	payloads := [][]byte{randomPayload(r, 1), randomPayload(r, 2), randomPayload(r, 3), randomPayload(r, 100), randomPayload(r, 70001), nil}
 
-	for _, features := range []string{`{}`, `{"info":{"node":{"name":"geth"}}}`} {
+	for _, features := range []string{`{}`, `{"info":{"node":{"name":"geth","version":"1"}}}`} {
 		input := "FIRE INIT 4.0 " + features + "\nlog before\n"
 		var envelopes [][]byte
 		for i, payload := range payloads {
