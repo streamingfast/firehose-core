@@ -209,12 +209,12 @@ grep "mindreader stats" <reader log> | tail -50   # trust store_block/push_block
 
 ```bash
 go test ./node-manager/consoleline -run xxx -bench 'Splitter|Base64|Transport|PipeToSplitter' -benchtime 10x
-go test . -run xxx -bench ReadBlock -benchtime 20x
+go test ./benchmarks -run xxx -bench 'ReadBlock|Envelope|Compress' -benchtime 20x   # Compress needs /tmp/{solana,base}_head.pb
 go test ./node-manager/mindreader -run xxx -bench 'StoreBlock|PushLocalFile' -benchtime 10x
 go test ./node-manager/mindreader -run TestUploadPassSlowObject -v
-BENCH_E2E=1 go test . -run TestE2EReaderLatency -v                         # synthetic sizes
-BENCH_E2E=1 BENCH_BLOCK_PB=/tmp/base_head.pb go test . -run TestE2EReaderLatency -v   # real block
-BENCH_E2E=1 BENCH_DBIN_ZST=/tmp/solana-mainnet.dbin.zst go test . -run TestE2EReaderLatency -v   # 400 real blocks
+BENCH_E2E=1 go test ./benchmarks -run TestE2EReaderLatency -v                         # synthetic sizes
+BENCH_E2E=1 BENCH_BLOCK_PB=/tmp/base_head.pb go test ./benchmarks -run TestE2EReaderLatency -v   # real block
+BENCH_E2E=1 BENCH_DBIN_ZST=/tmp/solana-mainnet.dbin.zst go test ./benchmarks -run TestE2EReaderLatency -v   # 400 real blocks
 ```
 
 `/tmp/base_head.pb` = the Base JSON converted to protobuf bytes (via the Go tracer module's

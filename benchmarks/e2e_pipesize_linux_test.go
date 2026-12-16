@@ -1,6 +1,6 @@
 //go:build linux
 
-package firecore
+package benchmarks
 
 import (
 	"os"

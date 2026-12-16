@@ -1,4 +1,4 @@
-package firecore
+package benchmarks
 
 import (
 	"encoding/base64"
@@ -41,8 +41,8 @@ func e2ePayload(size int) []byte {
 // Archiver.StoreBlock (local dir) -> "push" (timestamp). Same goroutine layout as
 // MindReaderPlugin. Reports p50/p99/max per payload size and a per-stage split.
 //
-//	BENCH_E2E=1 go test . -run TestE2EReaderLatency -v
-//	BENCH_E2E=1 BENCH_BLOCK_PB=/tmp/base_head.pb go test . -run TestE2EReaderLatency -v
+//	BENCH_E2E=1 go test ./benchmarks -run TestE2EReaderLatency -v
+//	BENCH_E2E=1 BENCH_BLOCK_PB=/tmp/base_head.pb go test ./benchmarks -run TestE2EReaderLatency -v
 func loadDBinZst(t *testing.T, path string, limit int) [][]byte {
 	f, err := os.Open(path)
 	require.NoError(t, err)
@@ -98,9 +98,7 @@ func TestE2EReaderLatency(t *testing.T) {
 
 		consoleLines := make(chan consoleline.Line, 10000)
 		blocks := make(chan *pbbstream.Block, 100)
-		reader := newConsoleReader(nil, zlogTest, tracerTest)
-		reader.ReadLines(consoleLines)
-		require.NoError(t, reader.readInit("3.0 sf.ethereum.type.v2.Block geth 1.0"))
+		reader := newBenchReader(t, consoleLines)
 
 		type stamp struct{ sent, sentDone, split, read, stored time.Time }
 		stamps := make([]stamp, count)

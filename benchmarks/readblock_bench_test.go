@@ -1,4 +1,4 @@
-package firecore
+package benchmarks
 
 import (
 	"fmt"
@@ -22,12 +22,8 @@ func BenchmarkReadBlock(b *testing.B) {
 		rand.New(rand.NewSource(1)).Read(payload)
 
 		b.Run(fmt.Sprintf("payload=%dKiB", size/1024), func(b *testing.B) {
-			lines := make(chan consoleline.Line, 1)
-			reader := newConsoleReader(nil, zlogTest, tracerTest)
-			reader.ReadLines(lines)
-			if err := reader.readInit("3.0 sf.ethereum.type.v2.Block geth 1.0"); err != nil {
-				require.NoError(b, err)
-			}
+			lines := make(chan consoleline.Line, 2)
+			reader := newBenchReader(b, lines)
 			line := consoleline.Line{Block: &consoleline.Block{
 				Header:  "21000000 0xaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa 20999999 0xbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb 20999900 1700000000000000000",
 				Payload: payload,
@@ -36,9 +32,7 @@ func BenchmarkReadBlock(b *testing.B) {
 			for b.Loop() {
 				lines <- line
 				blk, err := reader.ReadBlock()
-				if err != nil {
-					require.NoError(b, err)
-				}
+				require.NoError(b, err)
 				utils.ClampLibNum(blk, zap.NewNop(), nmmetrics.InvalidLibNumClampedCount)
 			}
 		})

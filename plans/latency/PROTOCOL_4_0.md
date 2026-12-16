@@ -60,7 +60,7 @@ message Info {
 }
 message NodeInfo {
   string          name    = 1;  // REQUIRED within NodeInfo when present
-  optional string version = 2;
+  string          version = 2;  // REQUIRED within NodeInfo when present
 }
 ```
 
@@ -123,12 +123,15 @@ message BlockTimings {
   range of field 30 wherever it is; storing writes the buffer in one or two segments skipping
   that range (no re-marshal, no copy). Canonical ascending order (the normal output of Go,
   vtproto and Buffa) just makes it a single slice.
-- `received_at` is never on the tracer wire; the reader sets it in memory.
+- `received_at` is never on the tracer wire. The reader stamps it on every block it decodes
+  (its own clock, once the full block is received), so it is fed fresh per block and per
+  reader. It travels only on the live path next to the other timings (field 30 is stripped
+  before one-block storage), so downstream hops can compute reader-relative latency.
 - Before storing one-block files the reader **removes field 30** (files stay byte-stable
   across redundant readers/nodes). They travel only on the live path (relayer, firehose,
   substreams). Test mode ignores them.
 - Missing timing fields are fine: the reader skips latency metrics for that block.
-- Block type = `payload.type_url`; a change of type mid-stream is logged once.
+- Block type = `payload.type_url`; a change of type mid-stream is logged at error level (once per change).
 
 ## 4. Block framing
 
