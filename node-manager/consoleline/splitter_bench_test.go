@@ -6,6 +6,8 @@ import (
 	"math/rand"
 	"testing"
 
+	"github.com/stretchr/testify/require"
+
 	simdbase64 "github.com/emmansun/base64"
 )
 
@@ -18,7 +20,7 @@ func benchBlockLine(payloadSize int) []byte {
 	return []byte(header + base64.StdEncoding.EncodeToString(payload) + "\n")
 }
 
-var benchPayloadSizes = []int{64 * 1024, 1024 * 1024, 16 * 1024 * 1024}
+var benchPayloadSizes = []int{64 * 1024, 1024 * 1024, 2300 * 1024, 16 * 1024 * 1024, 100 * 1024 * 1024}
 
 // BenchmarkSplitterBlockLine measures reading a block line the way the node output is
 // read: in 32 KiB writes, the chunk size of io.Copy.
@@ -31,7 +33,7 @@ func BenchmarkSplitterBlockLine(b *testing.B) {
 			var blocks int
 			splitter := NewSplitter(0, func(string) {}, func(*Block) { blocks++ })
 			if _, err := splitter.Write([]byte("FIRE INIT 3.0 sf.ethereum.type.v2.Block\n")); err != nil {
-				b.Fatal(err)
+				require.NoError(b, err)
 			}
 
 			b.SetBytes(int64(len(line)))
@@ -41,13 +43,11 @@ func BenchmarkSplitterBlockLine(b *testing.B) {
 					chunk := data[:min(len(data), chunkSize)]
 					data = data[len(chunk):]
 					if _, err := splitter.Write(chunk); err != nil {
-						b.Fatal(err)
+						require.NoError(b, err)
 					}
 				}
 			}
-			if blocks != b.N {
-				b.Fatalf("expected %d blocks, got %d", b.N, blocks)
-			}
+			require.Equal(b, b.N, blocks)
 		})
 	}
 }
@@ -65,7 +65,7 @@ func BenchmarkBase64DecodeOnly(b *testing.B) {
 			b.SetBytes(int64(len(encoded)))
 			for b.Loop() {
 				if _, err := simdbase64.StdEncoding.Decode(dst, encoded); err != nil {
-					b.Fatal(err)
+					require.NoError(b, err)
 				}
 			}
 		})
