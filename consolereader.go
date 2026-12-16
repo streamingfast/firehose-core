@@ -308,18 +308,16 @@ func (r *ConsoleReader) readLine(line string) (out *pbbstream.Block, err error) 
 // [READER_PROTOCOL_VERSION] sf.ethereum.type.v2.Block [NODE_NAME] [NODE_VERSION...]
 // [READER_PROTOCOL_VERSION] [NODE_VARIANT] [NODE_VERSION...]
 func (r *ConsoleReader) readInit(line string) error {
-	if version, rest, _ := strings.Cut(line, " "); version == consoleline.ProtocolVersion4 {
-		return r.readInit4(rest)
+	version, typeOrVariant, found := strings.Cut(line, " ")
+	if version == consoleline.ProtocolVersion4 {
+		return r.readInit4(typeOrVariant)
+	}
+	if !found {
+		return fmt.Errorf("split: 2 fields required but found 1 fields for line %q", line)
 	}
 
 	r.init4 = nil
-
-	chunks, err := splitInBoundedChunks(line, 2)
-	if err != nil {
-		return fmt.Errorf("split: %s", err)
-	}
-
-	r.readerProtocolVersion = chunks[0]
+	r.readerProtocolVersion = version
 
 	switch r.readerProtocolVersion {
 	// Implementation of RPC poller were set to use 1.0 so we keep support for it for now
@@ -332,7 +330,6 @@ func (r *ConsoleReader) readInit(line string) error {
 		return fmt.Errorf("major version of Firehose exchange protocol is unsupported (expected: one of [1.0, 3.0], found %s), you are most probably running an incompatible version of the Firehose aware node client/node poller", r.readerProtocolVersion)
 	}
 
-	typeOrVariant := chunks[1]
 	if typeOrVariant == "" {
 		return fmt.Errorf("protobuf fully qualified name is empty, it must be set to a valid Protobuf fully qualified message type representing your block format")
 	}
@@ -369,16 +366,7 @@ func (r *ConsoleReader) readInit4(protocolInit string) error {
 	r.readPartialBlockIndex = false
 	r.lastTypeURL = ""
 
-	fields := []zap.Field{
-		zap.String("version", r.readerProtocolVersion),
-		zap.Stringer("encoding", init.Proto.GetFeatures().GetEncoding()),
-		zap.Stringer("checksum", init.Proto.GetFeatures().GetChecksum()),
-	}
-	if node := init.Proto.GetInfo().GetNode(); node != nil {
-		fields = append(fields, zap.String("node_name", node.Name), zap.String("node_version", node.GetVersion()))
-	}
-
-	r.logger.Info("console reader protocol version init", fields...)
+	r.logger.Info("console reader protocol version init", zap.String("version", r.readerProtocolVersion), zap.Object("init", init))
 	return nil
 }
 
@@ -552,10 +540,6 @@ func (r *ConsoleReader) buildBlock(chunks []string, payload func() ([]byte, erro
 // readBlock4Line reads a protocol 4.0 "FIRE BLOCK <envelope_len> <base64(envelope)>" line that
 // was not decoded by the Splitter.
 func (r *ConsoleReader) readBlock4Line(line string) (*pbbstream.Block, error) {
-	if r.init4.Binary {
-		return nil, errors.New("text block line received but the protocol init declared the BINARY encoding")
-	}
-
 	lengthText, encoded, found := strings.Cut(line, " ")
 	if !found {
 		return nil, fmt.Errorf("2 fields required (envelope_len and payload) but found 1 for line %q", line)
@@ -566,15 +550,10 @@ func (r *ConsoleReader) readBlock4Line(line string) (*pbbstream.Block, error) {
 		return nil, fmt.Errorf("parsing envelope_len %q: %w", lengthText, err)
 	}
 
-	envelope := make([]byte, base64.StdEncoding.DecodedLen(len(encoded)))
-	written, err := base64.StdEncoding.Decode(envelope, []byte(encoded))
+	envelope, err := consoleline.DecodeEnvelope(int(length), encoded)
 	if err != nil {
-		return nil, fmt.Errorf("decoding payload: %w", err)
+		return nil, err
 	}
-	if uint64(written) != length {
-		return nil, fmt.Errorf("decoded payload is %d bytes, envelope_len says %d", written, length)
-	}
-	envelope = envelope[:written]
 
 	return r.buildBlock4(envelope)
 }
@@ -593,7 +572,7 @@ func (r *ConsoleReader) buildBlock4(envelope []byte) (*pbbstream.Block, error) {
 
 	if typeURL := block.Payload.TypeUrl; typeURL != r.lastTypeURL {
 		if r.lastTypeURL != "" {
-			r.logger.Warn("block type changed", zap.String("from", r.lastTypeURL), zap.String("to", typeURL))
+			r.logger.Error("block type changed", zap.String("from", r.lastTypeURL), zap.String("to", typeURL))
 		} else {
 			r.logger.Info("block type", zap.String("type_url", typeURL))
 		}

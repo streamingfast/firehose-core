@@ -5,9 +5,12 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"strings"
 
+	"github.com/emmansun/base64"
 	"github.com/streamingfast/bstream"
 	pbbstream "github.com/streamingfast/bstream/pb/sf/bstream/v1"
+	"go.uber.org/zap/zapcore"
 	"google.golang.org/protobuf/encoding/protojson"
 )
 
@@ -18,12 +21,28 @@ const ProtocolVersion4 = "4.0"
 type Init struct {
 	// Proto is the declaration as sent by the node, validated.
 	Proto *pbbstream.ProtocolInit
+}
 
-	// Binary is true when blocks are sent as binary frames instead of "FIRE BLOCK" lines.
-	Binary bool
+// MarshalLogObject implements zapcore.ObjectMarshaler, logging the whole declaration.
+func (i *Init) MarshalLogObject(encoder zapcore.ObjectEncoder) error {
+	features := i.Proto.GetFeatures()
 
-	// Checksum is true when binary frames end with a crc32c.
-	Checksum bool
+	transport := "inline"
+	if fd, ok := features.GetTransport().(*pbbstream.Features_Fd); ok {
+		transport = fmt.Sprintf("fd(%d)", fd.Fd.GetNumber())
+	}
+
+	encoder.AddString("transport", transport)
+	encoder.AddString("encoding", features.GetEncoding().String())
+	encoder.AddString("compression", features.GetCompression().String())
+	encoder.AddString("checksum", features.GetChecksum().String())
+
+	if node := i.Proto.GetInfo().GetNode(); node != nil {
+		encoder.AddString("node_name", node.GetName())
+		encoder.AddString("node_version", node.GetVersion())
+	}
+
+	return nil
 }
 
 // ParseInit parses what follows "FIRE INIT 4.0 " in a protocol 4.0 "FIRE INIT" line, a
@@ -33,7 +52,7 @@ type Init struct {
 // a feature this reader does not know changes how the bytes that follow must be read. "info" is
 // parsed leniently, unknown fields are dropped. Nothing else is accepted at the top level.
 //
-// Only the inline transport and no compression are supported for now.
+// Only the inline transport, the BASE64 encoding and no compression are supported for now.
 func ParseInit(text string) (*Init, error) {
 	var top map[string]json.RawMessage
 	if err := json.Unmarshal([]byte(text), &top); err != nil {
@@ -75,11 +94,11 @@ func ParseInit(text string) (*Init, error) {
 		return nil, fmt.Errorf("protocol init declares compression %s, this reader only supports %s", c, pbbstream.Compression_NONE)
 	}
 
-	return &Init{
-		Proto:    init,
-		Binary:   features.GetEncoding() == pbbstream.Encoding_BINARY,
-		Checksum: features.GetChecksum() == pbbstream.Checksum_CRC32C,
-	}, nil
+	if e := features.GetEncoding(); e != pbbstream.Encoding_BASE64 {
+		return nil, fmt.Errorf("protocol init declares encoding %s, this reader only supports %s for now", e, pbbstream.Encoding_BASE64)
+	}
+
+	return &Init{Proto: init}, nil
 }
 
 var errInitHasNoJSON = errors.New("protocol init has no content, expected at least \"{}\"")
@@ -96,4 +115,28 @@ func ParseInitFields(fields string) (*Init, error) {
 	}
 
 	return ParseInit(string(rest))
+}
+
+// DecodeEnvelope decodes the base64 payload of a protocol 4.0 "FIRE BLOCK" line into one buffer
+// allocated from envelopeLen, failing before allocating when the payload does not decode to
+// exactly that size.
+func DecodeEnvelope(envelopeLen int, encoded string) ([]byte, error) {
+	if envelopeLen < 0 || envelopeLen > maxEnvelopeLength {
+		return nil, fmt.Errorf("envelope_len %d is out of range [0, %d]", envelopeLen, maxEnvelopeLength)
+	}
+
+	decodedLen := len(encoded) / 4 * 3
+	if padding := len(encoded) - len(strings.TrimRight(encoded, "=")); len(encoded)%4 == 0 && padding <= 2 {
+		decodedLen -= padding
+	}
+	if decodedLen != envelopeLen {
+		return nil, fmt.Errorf("decoded payload is %d bytes, envelope_len says %d", decodedLen, envelopeLen)
+	}
+
+	envelope := make([]byte, envelopeLen)
+	if _, err := base64.StdEncoding.Decode(envelope, []byte(encoded)); err != nil {
+		return nil, errDecodeBase64(err.Error())
+	}
+
+	return envelope, nil
 }

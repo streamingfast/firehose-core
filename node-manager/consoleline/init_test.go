@@ -12,16 +12,14 @@ func TestParseInit(t *testing.T) {
 	tests := []struct {
 		name      string
 		input     string
-		binary    bool
-		checksum  bool
 		node      string
 		expectErr string
 	}{
-		{name: "defaults", input: `{}`, checksum: true},
-		{name: "node info", input: `{"info":{"node":{"name":"geth","version":"1.10.17-fh+hotfix (deadbeef)"}}}`, checksum: true, node: "geth"},
-		{name: "binary no checksum", input: `{"features":{"encoding":"BINARY","checksum":"NONE_CHECKSUM"}}`, binary: true},
-		{name: "explicit inline", input: `{"features":{"inline":{}}}`, checksum: true},
-		{name: "unknown field in info is fine", input: `{"info":{"future":1,"node":{"name":"x","other":true}}}`, checksum: true, node: "x"},
+		{name: "defaults", input: `{}`},
+		{name: "node info", input: `{"info":{"node":{"name":"geth","version":"1.10.17-fh+hotfix (deadbeef)"}}}`, node: "geth"},
+		{name: "binary not supported yet", input: `{"features":{"encoding":"BINARY"}}`, expectErr: "encoding BINARY"},
+		{name: "explicit inline", input: `{"features":{"inline":{}}}`},
+		{name: "unknown field in info is fine", input: `{"info":{"future":1,"node":{"name":"x","other":true}}}`, node: "x"},
 
 		{name: "not json", input: `geth 1.0`, expectErr: "not a valid JSON object"},
 		{name: "unknown field in features", input: `{"features":{"future":true}}`, expectErr: "unknown field"},
@@ -44,8 +42,6 @@ func TestParseInit(t *testing.T) {
 			}
 
 			require.NoError(t, err)
-			assert.Equal(t, test.binary, init.Binary)
-			assert.Equal(t, test.checksum, init.Checksum)
 			assert.Equal(t, test.node, init.Proto.GetInfo().GetNode().GetName())
 			assert.Equal(t, pbbstream.Compression_NONE, init.Proto.GetFeatures().GetCompression())
 		})

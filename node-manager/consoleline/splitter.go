@@ -5,10 +5,8 @@ package consoleline
 
 import (
 	"bytes"
-	"encoding/binary"
 	"errors"
 	"fmt"
-	"hash/crc32"
 	"strconv"
 	"strings"
 
@@ -60,8 +58,6 @@ const (
 	stateText state = iota
 	stateBlockHeader
 	stateBlockPayload
-	stateFrameHeader
-	stateFrameBody
 )
 
 // Splitter is an io.Writer that splits what is written to it into lines, stripping the
@@ -95,37 +91,89 @@ type Splitter struct {
 	// 0 until a supported "FIRE INIT" line is seen.
 	blockHeaderSpaces int
 
-	// Protocol 4.0, set by a supported "FIRE INIT 4.0" line
-	v4     bool
-	binary bool
-	crc    bool
-
-	// Text 4.0 block: exact sized buffer the payload is decoded into
-	envelope    []byte
-	envelopeLen int
-	decoded     int
-
-	// Binary 4.0 frame
-	frameHeader  [9]byte
-	frameHeaderN int
-	frameWire    []byte
-	frameRead    int
-	frameEnvLen  int
-	frameCRC     uint32
-	frameTrailer [4]byte
-	frameTrailN  int
+	// v4 is set by a supported "FIRE INIT 4.0" line, "FIRE BLOCK" lines then carry an envelope.
+	v4       bool
+	envelope envelopeDecoder
 
 	err error
 }
-
-// MagicBinaryFrame is the 4 bytes magic ("FBLK") starting a protocol 4.0 binary frame.
-const MagicBinaryFrame uint32 = 0x46424C4B
 
 // maxEnvelopeLength is the largest envelope of protocol 4.0, whose base64 form fits in the
 // maximum line length.
 const maxEnvelopeLength = MaxLineLength / 4 * 3
 
-var crc32cTable = crc32.MakeTable(crc32.Castagnoli)
+// envelopeDecoder holds the state of a protocol 4.0 "FIRE BLOCK" payload being decoded straight
+// into a buffer sized from the envelope_len header field.
+type envelopeDecoder struct {
+	// buffer is allocated for each block, never reused since the block aliases it.
+	buffer  []byte
+	length  int
+	decoded int
+}
+
+// start allocates the exactly sized buffer out of the envelope_len header field.
+func (e *envelopeDecoder) start(header []byte) error {
+	*e = envelopeDecoder{}
+
+	n, err := strconv.ParseUint(string(header), 10, 64)
+	switch {
+	case err != nil:
+		return fmt.Errorf("invalid envelope_len %q: %w", header, err)
+	case n > maxEnvelopeLength:
+		return fmt.Errorf("envelope_len %d is above the maximum of %d bytes", n, maxEnvelopeLength)
+	}
+
+	e.length = int(n)
+	e.buffer = make([]byte, n)
+	return nil
+}
+
+// decode decodes whole base64 groups after what was already decoded, failing when the data
+// does not fit the buffer.
+func (e *envelopeDecoder) decode(groups []byte) (padded bool, err error) {
+	room := e.buffer[e.decoded:]
+
+	// All the groups but the last always decode to 3 bytes, the last one can be padded
+	body := groups[:len(groups)-4]
+	if len(body)/4*3 > len(room) {
+		return false, e.errTooLarge()
+	}
+
+	if len(body) > 0 {
+		written, err := base64.StdEncoding.Decode(room, body)
+		if err != nil {
+			return false, errDecodeBase64(err.Error())
+		}
+		e.decoded += written
+		room = room[written:]
+	}
+
+	var last [3]byte
+	written, err := base64.StdEncoding.Decode(last[:], groups[len(groups)-4:])
+	if err != nil {
+		return false, errDecodeBase64(err.Error())
+	}
+	if written > len(room) {
+		return false, e.errTooLarge()
+	}
+
+	e.decoded += copy(room, last[:written])
+	return groups[len(groups)-1] == '=', nil
+}
+
+func (e *envelopeDecoder) errTooLarge() error {
+	return fmt.Errorf("decoded payload is larger than envelope_len %d", e.length)
+}
+
+// finish returns the buffer once the payload is fully decoded, failing when its size differs
+// from envelope_len.
+func (e *envelopeDecoder) finish() ([]byte, error) {
+	if e.decoded != e.length {
+		return nil, fmt.Errorf("decoded payload is %d bytes, envelope_len says %d", e.decoded, e.length)
+	}
+
+	return e.buffer, nil
+}
 
 // NewSplitter returns a Splitter handing lines to onLine and, when onBlock is non-nil,
 // decoded "FIRE BLOCK" lines to onBlock. Its buffer has a normal size of bufferSize bytes
@@ -169,10 +217,6 @@ func (s *Splitter) Write(p []byte) (n int, err error) {
 			p, err = s.writeBlockHeader(p)
 		case stateBlockPayload:
 			p, err = s.writeBlockPayload(p)
-		case stateFrameHeader:
-			p, err = s.writeFrameHeader(p)
-		case stateFrameBody:
-			p, err = s.writeFrameBody(p)
 		}
 
 		if err != nil {
@@ -204,9 +248,6 @@ func (s *Splitter) Close() error {
 		return s.endBlockHeaderAsText()
 	case stateBlockPayload:
 		return s.endBlock()
-	case stateFrameHeader, stateFrameBody:
-		s.err = errors.New("binary block frame truncated by the end of the stream")
-		return s.err
 	}
 
 	return nil
@@ -230,37 +271,7 @@ func (s *Splitter) errLineTooLong() error {
 func (s *Splitter) writeText(p []byte) ([]byte, error) {
 	// The first bytes of a line are taken one prefix length at a time so that a
 	// "FIRE BLOCK" line is detected before its payload gets buffered as text.
-	if s.binary && s.lineLength < 4 {
-		var magic [4]byte
-		binary.BigEndian.PutUint32(magic[:], MagicBinaryFrame)
-
-		segment := p[:min(len(p), 4-s.lineLength)]
-		if i := bytes.IndexByte(segment, '\n'); i >= 0 {
-			segment = segment[:i]
-		}
-
-		if err := s.grow(len(segment)); err != nil {
-			return nil, err
-		}
-		s.buffer.write(segment)
-		p = p[len(segment):]
-
-		if s.lineLength == 4 && s.buffer.equal(string(magic[:])) {
-			s.buffer.reset(false)
-			s.lineLength = 0
-			s.frameHeaderN = 0
-			s.state = stateFrameHeader
-			return p, nil
-		}
-
-		if len(p) > 0 && p[0] == '\n' {
-			return p[1:], s.endText()
-		}
-
-		return p, nil
-	}
-
-	if s.onBlock != nil && s.blockHeaderSpaces > 0 && !s.binary && s.lineLength < len(blockLinePrefix) {
+	if s.onBlock != nil && s.blockHeaderSpaces > 0 && s.lineLength < len(blockLinePrefix) {
 		segment := p[:min(len(p), len(blockLinePrefix)-s.lineLength)]
 		if i := bytes.IndexByte(segment, '\n'); i >= 0 {
 			segment = segment[:i]
@@ -315,9 +326,7 @@ func (s *Splitter) endText() error {
 	s.lineLength = 0
 
 	if strings.HasPrefix(line, initLinePrefix) {
-		if err := s.readInit(line[len(initLinePrefix):]); err != nil {
-			return err
-		}
+		s.readInit(line[len(initLinePrefix):])
 	}
 
 	s.onLine(line)
@@ -326,32 +335,23 @@ func (s *Splitter) endText() error {
 
 // readInit configures how blocks are read out of the version announced by a "FIRE INIT" line.
 // A line this splitter cannot read blocks of is left as is, the console reader reports it.
-func (s *Splitter) readInit(fields string) error {
-	s.v4, s.binary, s.crc = false, false, false
+func (s *Splitter) readInit(fields string) {
+	s.v4 = false
 	s.blockHeaderSpaces = 0
 
 	if s.onBlock == nil {
-		if version, _, _ := strings.Cut(fields, " "); version == ProtocolVersion4 {
-			if init, err := ParseInitFields(fields); err == nil && init.Binary {
-				return errors.New("protocol 4.0 BINARY encoding requires the reader to read blocks as decoded lines, it cannot be used here")
-			}
-		}
-		return nil
+		return
 	}
 
 	if version, _, _ := strings.Cut(fields, " "); version == ProtocolVersion4 {
-		init, err := ParseInitFields(fields)
-		if err != nil {
-			return nil
+		if _, err := ParseInitFields(fields); err == nil {
+			s.v4 = true
+			s.blockHeaderSpaces = 1 // [envelope_len] [payload]
 		}
-
-		s.v4, s.binary, s.crc = true, init.Binary, init.Checksum
-		s.blockHeaderSpaces = 1 // [envelope_len] [payload]
-		return nil
+		return
 	}
 
 	s.blockHeaderSpaces = blockHeaderSpaces(fields)
-	return nil
 }
 
 // blockHeaderSpaces returns the number of spaces before the payload of a "FIRE BLOCK" line
@@ -402,26 +402,9 @@ func (s *Splitter) writeBlockHeader(p []byte) ([]byte, error) {
 	s.header = append(s.header, p[:i]...)
 	s.state = stateBlockPayload
 	if s.v4 {
-		s.startEnvelope()
+		s.payloadErr = s.envelope.start(s.header)
 	}
 	return p[i+1:], nil
-}
-
-// startEnvelope allocates the exactly sized buffer a protocol 4.0 payload is decoded into
-// out of the envelope_len header field.
-func (s *Splitter) startEnvelope() {
-	s.envelope, s.decoded, s.envelopeLen = nil, 0, 0
-
-	n, err := strconv.ParseUint(string(s.header), 10, 64)
-	switch {
-	case err != nil:
-		s.payloadErr = fmt.Errorf("invalid envelope_len %q: %w", s.header, err)
-	case n > maxEnvelopeLength:
-		s.payloadErr = fmt.Errorf("envelope_len %d is above the maximum of %d bytes", n, maxEnvelopeLength)
-	default:
-		s.envelopeLen = int(n)
-		s.envelope = make([]byte, n)
-	}
 }
 
 // endBlockHeaderAsText hands a "FIRE BLOCK" line that ended before its payload to onLine,
@@ -527,7 +510,7 @@ func (s *Splitter) decodeGroups(groups []byte) {
 	}
 
 	if s.v4 {
-		s.decodeGroupsInto(groups)
+		s.payloadEnded, s.payloadErr = s.envelope.decode(groups)
 		return
 	}
 
@@ -542,44 +525,11 @@ func (s *Splitter) decodeGroups(groups []byte) {
 	s.payloadEnded = groups[len(groups)-1] == '='
 }
 
-// decodeGroupsInto decodes straight into the exactly sized envelope of a protocol 4.0 block,
-// failing when the data does not fit.
-func (s *Splitter) decodeGroupsInto(groups []byte) {
-	room := s.envelope[s.decoded:]
-
-	// All the groups but the last always decode to 3 bytes, the last one can be padded
-	body := groups[:len(groups)-4]
-	if len(body)/4*3 > len(room) {
-		s.payloadErr = fmt.Errorf("decoded payload is larger than envelope_len %d", s.envelopeLen)
-		return
-	}
-
-	if len(body) > 0 {
-		written, err := base64.StdEncoding.Decode(room, body)
-		if err != nil {
-			s.payloadErr = s.decodeErr(err.Error())
-			return
-		}
-		s.decoded += written
-		room = room[written:]
-	}
-
-	var last [3]byte
-	written, err := base64.StdEncoding.Decode(last[:], groups[len(groups)-4:])
-	if err != nil {
-		s.payloadErr = s.decodeErr(err.Error())
-		return
-	}
-	if written > len(room) {
-		s.payloadErr = fmt.Errorf("decoded payload is larger than envelope_len %d", s.envelopeLen)
-		return
-	}
-
-	s.decoded += copy(room, last[:written])
-	s.payloadEnded = groups[len(groups)-1] == '='
+func (s *Splitter) decodeErr(reason string) error {
+	return errDecodeBase64(reason)
 }
 
-func (s *Splitter) decodeErr(reason string) error {
+func errDecodeBase64(reason string) error {
 	return fmt.Errorf("decoding payload: illegal base64 data: %s", reason)
 }
 
@@ -595,8 +545,9 @@ func (s *Splitter) endBlock() error {
 		s.payloadErr = s.decodeErr("incomplete trailing group")
 	}
 
-	if s.v4 && s.payloadErr == nil && s.decoded != s.envelopeLen {
-		s.payloadErr = fmt.Errorf("decoded payload is %d bytes, envelope_len says %d", s.decoded, s.envelopeLen)
+	var envelope []byte
+	if s.v4 && s.payloadErr == nil {
+		envelope, s.payloadErr = s.envelope.finish()
 	}
 
 	block := &Block{
@@ -607,11 +558,10 @@ func (s *Splitter) endBlock() error {
 	switch {
 	case block.Err != nil:
 	case s.v4:
-		block.Payload = s.envelope
+		block.Payload = envelope
 	default:
 		block.Payload = s.buffer.bytes()
 	}
-	s.envelope = nil
 
 	s.buffer.reset(true)
 	s.resetBlock()
@@ -628,90 +578,5 @@ func (s *Splitter) resetBlock() {
 	s.payloadEnded = false
 	s.pendingCR = false
 	s.payloadErr = nil
-	s.envelope, s.decoded, s.envelopeLen = nil, 0, 0
-}
-
-// ErrBinaryFrame is returned by Splitter.Write when a protocol 4.0 binary frame is invalid. There
-// is no resynchronization, the stream is not readable anymore.
-var ErrBinaryFrame = errors.New("invalid binary block frame")
-
-func (s *Splitter) writeFrameHeader(p []byte) ([]byte, error) {
-	n := copy(s.frameHeader[s.frameHeaderN:], p)
-	s.frameHeaderN += n
-	p = p[n:]
-
-	if s.frameHeaderN < len(s.frameHeader) {
-		return nil, nil
-	}
-
-	flags := s.frameHeader[0]
-	wireLen := binary.BigEndian.Uint32(s.frameHeader[1:5])
-	envelopeLen := binary.BigEndian.Uint32(s.frameHeader[5:9])
-
-	switch {
-	case flags&^0x01 != 0:
-		return nil, fmt.Errorf("%w: reserved flags bits set (flags %#02x)", ErrBinaryFrame, flags)
-	case flags&0x01 != 0:
-		return nil, fmt.Errorf("%w: compressed frame (flags %#02x) but compression is not supported", ErrBinaryFrame, flags)
-	case wireLen != envelopeLen:
-		return nil, fmt.Errorf("%w: wire_len %d differs from envelope_len %d on an uncompressed frame", ErrBinaryFrame, wireLen, envelopeLen)
-	case uint64(wireLen) > maxEnvelopeLength:
-		return nil, fmt.Errorf("%w: envelope_len %d is above the maximum of %d bytes", ErrBinaryFrame, wireLen, maxEnvelopeLength)
-	}
-
-	s.frameEnvLen = int(envelopeLen)
-	s.frameWire = make([]byte, wireLen)
-	s.frameRead = 0
-	s.frameCRC = 0
-	s.frameTrailN = 0
-	s.state = stateFrameBody
-
-	if wireLen == 0 && !s.crc {
-		return p, s.endFrame()
-	}
-
-	return p, nil
-}
-
-func (s *Splitter) writeFrameBody(p []byte) ([]byte, error) {
-	if s.frameRead < len(s.frameWire) {
-		n := copy(s.frameWire[s.frameRead:], p)
-		s.frameCRC = crc32.Update(s.frameCRC, crc32cTable, s.frameWire[s.frameRead:s.frameRead+n])
-		s.frameRead += n
-		p = p[n:]
-	}
-
-	if s.frameRead < len(s.frameWire) {
-		return nil, nil
-	}
-
-	if s.crc {
-		n := copy(s.frameTrailer[s.frameTrailN:], p)
-		s.frameTrailN += n
-		p = p[n:]
-
-		if s.frameTrailN < len(s.frameTrailer) {
-			return nil, nil
-		}
-	}
-
-	return p, s.endFrame()
-}
-
-func (s *Splitter) endFrame() error {
-	if s.crc {
-		if expected := binary.BigEndian.Uint32(s.frameTrailer[:]); expected != s.frameCRC {
-			return fmt.Errorf("%w: crc32c mismatch (frame says %#08x, computed %#08x)", ErrBinaryFrame, expected, s.frameCRC)
-		}
-	}
-
-	block := &Block{
-		Payload:    s.frameWire,
-		LineLength: 13 + len(s.frameWire) + s.frameTrailN,
-	}
-	s.frameWire = nil
-	s.state = stateText
-
-	s.onBlock(block)
-	return nil
+	s.envelope = envelopeDecoder{}
 }

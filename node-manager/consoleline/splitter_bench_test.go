@@ -76,8 +76,7 @@ func BenchmarkBase64DecodeOnly(b *testing.B) {
 	}
 }
 
-// BenchmarkSplitterProtocols compares reading a block in protocol 3.1, 4.0 text and 4.0
-// binary, written in 32 KiB chunks like os/exec does. Each block must cost a single block
+// BenchmarkSplitterProtocols compares reading a block in protocol 3.1 and 4.0 text, written in 32 KiB chunks like os/exec does. Each block must cost a single block
 // sized allocation with 4.0.
 func BenchmarkSplitterProtocols(b *testing.B) {
 	const chunkSize = 32 * 1024
@@ -106,7 +105,6 @@ func BenchmarkSplitterProtocols(b *testing.B) {
 		}{
 			{"3.1", "FIRE INIT 3.1 sf.test.Block\n", []byte("FIRE BLOCK 21000000 0 0xaa 20999999 0xbb 20999900 1700000000000000000 " + base64.StdEncoding.EncodeToString(envelope) + "\n")},
 			{"4.0-text", "FIRE INIT 4.0 {}\n", []byte(fmt.Sprintf("FIRE BLOCK %d %s\n", len(envelope), base64.StdEncoding.EncodeToString(envelope)))},
-			{"4.0-binary", "FIRE INIT 4.0 {\"features\":{\"encoding\":\"BINARY\"}}\n", binaryFrame(envelope, true)},
 		}
 
 		for _, c := range cases {

@@ -3,9 +3,7 @@ package firecore
 import (
 	"bytes"
 	"encoding/base64"
-	"encoding/binary"
 	"fmt"
-	"hash/crc32"
 	"math/rand"
 	"os"
 	"path/filepath"
@@ -45,18 +43,6 @@ func testBlock4(num uint64, typeURL string, payload []byte) *pbbstream.Block {
 	}
 }
 
-func frame4(envelope []byte, crc bool) []byte {
-	out := binary.BigEndian.AppendUint32(nil, consoleline.MagicBinaryFrame)
-	out = append(out, 0)
-	out = binary.BigEndian.AppendUint32(out, uint32(len(envelope)))
-	out = binary.BigEndian.AppendUint32(out, uint32(len(envelope)))
-	out = append(out, envelope...)
-	if crc {
-		out = binary.BigEndian.AppendUint32(out, crc32.Checksum(envelope, crc32.MakeTable(crc32.Castagnoli)))
-	}
-	return out
-}
-
 func TestConsoleReader_Init4(t *testing.T) {
 	tests := []struct {
 		name      string
@@ -66,7 +52,7 @@ func TestConsoleReader_Init4(t *testing.T) {
 		{name: "defaults", line: "4.0 {}"},
 		{name: "node info", line: `4.0 {"info":{"node":{"name":"geth","version":"1.10.17-fh+hotfix (deadbeef)"}}}`},
 		{name: "unknown info field", line: `4.0 {"info":{"later":{"a":1},"node":{"name":"geth"}}}`},
-		{name: "binary", line: `4.0 {"features":{"encoding":"BINARY"}}`},
+		{name: "binary not supported yet", line: `4.0 {"features":{"encoding":"BINARY"}}`, expectErr: "encoding BINARY"},
 		{name: "unknown features field", line: `4.0 {"features":{"later":1}}`, expectErr: "unknown field"},
 		{name: "unknown enum", line: `4.0 {"features":{"encoding":"CBOR"}}`, expectErr: "CBOR"},
 		{name: "unknown oneof member", line: `4.0 {"features":{"unix_socket":{"path":"x"}}}`, expectErr: "unknown field"},
@@ -187,7 +173,7 @@ func TestConsoleReader_Block4TypeChangeLoggedOnce(t *testing.T) {
 	}
 }
 
-// Both framings, through a spawned node process and the Splitter, whatever the node writes first
+// Text framing, through a spawned node process and the Splitter, whatever the node writes first
 func TestConsoleReader_Blocks4FromNodeProcess(t *testing.T) {
 	r := rand.New(rand.NewSource(1))
 	payloads := [][]byte{make([]byte, 100), make([]byte, 5*1024*1024+7), make([]byte, 3), make([]byte, 1)}
@@ -201,10 +187,6 @@ func TestConsoleReader_Blocks4FromNodeProcess(t *testing.T) {
 	}{
 		"text": {`{}`, func(env []byte) []byte {
 			return fmt.Appendf(nil, "FIRE BLOCK %d %s\n", len(env), base64.StdEncoding.EncodeToString(env))
-		}},
-		"binary": {`{"features":{"encoding":"BINARY"}}`, func(env []byte) []byte { return frame4(env, true) }},
-		"binary no checksum": {`{"features":{"encoding":"BINARY","checksum":"NONE_CHECKSUM"}}`, func(env []byte) []byte {
-			return frame4(env, false)
 		}},
 	}
 
@@ -243,14 +225,4 @@ func TestConsoleReader_Blocks4FromNodeProcess(t *testing.T) {
 			assert.Equal(t, len(payloads), plugin.blockLines)
 		})
 	}
-}
-
-func TestConsoleReader_Binary4CorruptionIsFatalForSuperviser(t *testing.T) {
-	env := envelope4(t, testBlock4(10, "type.googleapis.com/sf.test.Block", []byte("abcdef")))
-	frame := frame4(env, true)
-	frame[len(frame)-1] ^= 0xff
-
-	splitter := consoleline.NewSplitter(0, func(string) {}, func(*consoleline.Block) {})
-	_, err := splitter.Write(append([]byte("FIRE INIT 4.0 {\"features\":{\"encoding\":\"BINARY\"}}\n"), frame...))
-	require.ErrorIs(t, err, consoleline.ErrBinaryFrame)
 }

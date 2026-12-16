@@ -3,9 +3,7 @@ package consoleline
 import (
 	"bytes"
 	"encoding/base64"
-	"encoding/binary"
 	"fmt"
-	"hash/crc32"
 	"math/rand"
 	"strings"
 	"testing"
@@ -37,19 +35,6 @@ func testEnvelope(t *testing.T, num uint64, payload []byte) []byte {
 
 func textBlock4(envelope []byte) string {
 	return fmt.Sprintf("FIRE BLOCK %d %s\n", len(envelope), base64.StdEncoding.EncodeToString(envelope))
-}
-
-func binaryFrame(envelope []byte, withCRC bool) []byte {
-	var out bytes.Buffer
-	out.Write(binary.BigEndian.AppendUint32(nil, MagicBinaryFrame))
-	out.WriteByte(0)
-	out.Write(binary.BigEndian.AppendUint32(nil, uint32(len(envelope))))
-	out.Write(binary.BigEndian.AppendUint32(nil, uint32(len(envelope))))
-	out.Write(envelope)
-	if withCRC {
-		out.Write(binary.BigEndian.AppendUint32(nil, crc32.Checksum(envelope, crc32.MakeTable(crc32.Castagnoli))))
-	}
-	return out.Bytes()
 }
 
 func runSplitter(input []byte, chunk int, decode bool) (out []collected, err error) {
@@ -161,92 +146,29 @@ func TestSplitter4_UnsupportedInitStaysText(t *testing.T) {
 	}
 }
 
-func TestSplitter4_BinaryRoundTrip(t *testing.T) {
-	r := rand.New(rand.NewSource(2))
-
-	for _, withCRC := range []bool{true, false} {
-		features := `{"features":{"encoding":"BINARY"}}`
-		if !withCRC {
-			features = `{"features":{"encoding":"BINARY","checksum":"NONE_CHECKSUM"}}`
-		}
-
-		var envelopes [][]byte
-		input := []byte("FIRE INIT 4.0 " + features + "\nlog 1\n")
-		for i, size := range []int{1, 100, 70000, 0} {
-			envelope := testEnvelope(t, uint64(10+i), randomPayload(r, size))
-			envelopes = append(envelopes, envelope)
-			input = append(input, binaryFrame(envelope, withCRC)...)
-			input = append(input, []byte("log between\nF\nFB\nFBLX not a frame\n")...)
-		}
-
-		for name, chunk := range chunkSizes {
-			t.Run(fmt.Sprintf("crc=%t/%s", withCRC, name), func(t *testing.T) {
-				got, err := runSplitter(input, chunk, true)
-				require.NoError(t, err)
-
-				var blocks []*Block
-				var texts []string
-				for _, c := range got {
-					if c.Block != nil {
-						blocks = append(blocks, c.Block)
-					} else {
-						texts = append(texts, c.Text)
-					}
-				}
-
-				require.Len(t, blocks, len(envelopes))
-				for i, block := range blocks {
-					assert.True(t, bytes.Equal(envelopes[i], block.Payload))
-					assert.Equal(t, len(envelopes[i]), cap(block.Payload))
-				}
-				assert.Equal(t, 2+4*4, len(texts)) // init, log 1, then 4 lines for each block
-				assert.Equal(t, "FBLX not a frame", texts[len(texts)-1])
-			})
-		}
-	}
-}
-
-func TestSplitter4_BinaryCorruption(t *testing.T) {
-	envelope := testEnvelope(t, 10, []byte("hello binary world"))
-	init := "FIRE INIT 4.0 {\"features\":{\"encoding\":\"BINARY\"}}\n"
-
-	mutate := func(f func(frame []byte) []byte) []byte {
-		return append([]byte(init), f(binaryFrame(envelope, true))...)
-	}
-
-	tests := map[string]struct {
-		input     []byte
-		expectErr string
-	}{
-		"bad crc":           {mutate(func(f []byte) []byte { f[len(f)-1] ^= 0xff; return f }), "crc32c mismatch"},
-		"corrupted payload": {mutate(func(f []byte) []byte { f[20] ^= 0x01; return f }), "crc32c mismatch"},
-		"reserved flags":    {mutate(func(f []byte) []byte { f[4] = 0x02; return f }), "reserved flags"},
-		"compressed flag":   {mutate(func(f []byte) []byte { f[4] = 0x01; return f }), "compression is not supported"},
-		"length mismatch":   {mutate(func(f []byte) []byte { f[12]++; return f }), "differs from envelope_len"},
-		"length too large":  {mutate(func(f []byte) []byte { copy(f[5:13], []byte{0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff}); return f }), "above the maximum"},
-		"truncated":         {mutate(func(f []byte) []byte { return f[:len(f)-6] }), "truncated"},
-		"truncated header":  {mutate(func(f []byte) []byte { return f[:8] }), "truncated"},
-		"interleaved log":   {mutate(func(f []byte) []byte { return append(f[:15:15], append([]byte("a log line\n"), f[15:]...)...) }), "crc32c mismatch"},
-	}
-
-	for name, test := range tests {
-		for chunkName, chunk := range chunkSizes {
-			t.Run(name+"/"+chunkName, func(t *testing.T) {
-				_, err := runSplitter(test.input, chunk, true)
-				require.ErrorContains(t, err, test.expectErr)
-			})
-		}
-	}
-}
-
-func TestSplitter4_BinaryNeedsBlockReader(t *testing.T) {
-	_, err := runSplitter([]byte("FIRE INIT 4.0 {\"features\":{\"encoding\":\"BINARY\"}}\n"), 1<<30, false)
-	require.ErrorContains(t, err, "BINARY encoding requires")
-
-	// Text 4.0 is fine with a reader that gets lines
-	got, err := runSplitter([]byte("FIRE INIT 4.0 {}\nFIRE BLOCK 1 AA==\n"), 1<<30, false)
+func TestSplitter4_BinaryNotSupportedStaysText(t *testing.T) {
+	got, err := runSplitter([]byte("FIRE INIT 4.0 {\"features\":{\"encoding\":\"BINARY\"}}\nFIRE BLOCK 1 AA==\n"), 1<<30, true)
 	require.NoError(t, err)
-	assert.Len(t, got, 2)
+	require.Len(t, got, 2)
+	assert.Nil(t, got[1].Block)
+}
+
+func TestDecodeEnvelope(t *testing.T) {
+	for _, size := range []int{0, 1, 2, 3, 4, 100} {
+		payload := randomPayload(rand.New(rand.NewSource(1)), size)
+		envelope, err := DecodeEnvelope(size, base64.StdEncoding.EncodeToString(payload))
+		require.NoError(t, err)
+		assert.Equal(t, size, cap(envelope))
+		assert.True(t, bytes.Equal(payload, envelope))
+
+		_, err = DecodeEnvelope(size+1, base64.StdEncoding.EncodeToString(payload))
+		require.ErrorContains(t, err, "envelope_len says")
+		_, err = DecodeEnvelope(size-1, base64.StdEncoding.EncodeToString(payload))
+		require.Error(t, err)
+	}
+
+	_, err := DecodeEnvelope(3, "ab$d")
+	require.ErrorContains(t, err, "illegal base64")
 }
 
 func TestSplitter4_MaxLineLength(t *testing.T) {
