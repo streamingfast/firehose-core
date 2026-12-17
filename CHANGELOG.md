@@ -8,6 +8,12 @@ Operators, you should copy/paste content of this content straight to your projec
 
 If you were at `firehose-core` version `1.0.0` and are bumping to `1.1.0`, you should copy the content between those 2 version to your own repository, replacing placeholder value `fire{chain}` with your chain's own binary.
 
+## Unreleased
+
+### Changed
+
+- Refresh the embedded `sf.bitcoin.type.v1` well-known proto from `streamingfast/firehose-bitcoin` (BSR commit `fa73627d`, firehose-bitcoin v1.2.0). Tools like `firecore tools print` and `compare-blocks` now decode `Vin.prevout` (each input's spent output with `getblock` verbosity 3), `Transaction.fee` and `ScriptPubKey.desc` instead of showing them as unknown fields.
+
 ## v1.23.0
 
 ### Added
